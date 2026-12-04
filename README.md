@@ -17,8 +17,9 @@ Encryption algorithms:
 - **ChaCha20-Poly1305**
 - **AES-256-GCM**
 
-Signature algorithm:
+Signature algorithms:
 - **Ed25519**
+- **ML-DSA** (Post-Quantum / Post-AI / FUD-Upgrade) *Coming Soon*
 
 > **Payload-Only Encryption:** MoQ is a content-agnostic transport format. MoQ-Secure encrypts only the frame’s media payload bytes. Transport framing and routing remain unchanged. **Metadata such as broadcast name, media codec and resolution remains unencrypted and visible to the relay.**
 
