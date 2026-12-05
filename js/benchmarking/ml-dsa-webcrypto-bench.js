@@ -1,4 +1,4 @@
-// webcrypto benchmarking of ml-dsa, 5 batches of 100 operations per algorithm
+// webcrypto benchmarking of ml-dsa, 5 batches of 100 operations per variant ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87")
 // tested on chrome > 155
 // ml-dsa does not appear to be supported yet in other browsers
 // can be quickly run in browser console
