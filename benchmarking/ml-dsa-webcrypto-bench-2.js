@@ -1,3 +1,9 @@
+// webcrypto benchmarking of ml-dsa, 5 batches of 100 operations per variant ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87")
+// attempts to simulate signing of video frames
+// tested on chrome > 155
+// ml-dsa does not appear to be supported yet in other browsers
+// can be quickly run in browser console
+
 (async () => {
   const algorithms = ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"];
   const inputBytes = Math.round(2_000_000 / 8 / 30); // 2 Mbit/s, 30 fps
