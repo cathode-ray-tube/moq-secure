@@ -19,7 +19,9 @@ Encryption algorithms:
 
 Signature algorithms:
 - **Ed25519**
-- **ML-DSA** (Post-Quantum / Post-AI / FUD-Upgrade) *Coming Soon*
+- **ML-DSA** (Post-Quantum / Post-AI / FUD-Upgrade) *Coming Soon**
+
+See `benchmarking` for chrome browser performance tests
 
 > **Payload-Only Encryption:** MoQ is a content-agnostic transport format. MoQ-Secure encrypts only the frame’s media payload bytes. Transport framing and routing remain unchanged. **Metadata such as broadcast name, media codec and resolution remains unencrypted and visible to the relay.**
 
