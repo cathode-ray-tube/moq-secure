@@ -1,216 +1,190 @@
 ## Interoperability
 
-The Rust and TypeScript/JavaScript versions are meant to be fully compatible, as are the browser and Node.js builds.
+The Rust and TypeScript/JavaScript implementations are intended to interoperate byte-for-byte. Browser and Node.js builds must use the same v2 wire format and cryptographic inputs.
 
-The following points highlight subtle differences uncovered during development. They serve as a quick reference for anyone modifying the core library or porting it to another language, helping avoid common pitfalls.
+### 1. Async cryptographic APIs
 
-### 1. Async cryptographic APIs  
-
-**Rust (synchronous)**  
+Rust APIs may be synchronous:
 
 ```rust
 signing_key.sign(&digest)
 verifying_key.verify(&digest, &signature)
-```  
+```
 
-**TypeScript (asynchronous)**  
+TypeScript WebCrypto operations are asynchronous:
 
 ```ts
 const frame = await encryptFrame(...);
 const plaintext = await decryptFrame(...);
-```  
-
-*The API difference does **not** affect the wire format.*  
-
----  
-
-### 2. `u64` versus JavaScript numbers  
-
-**Rust max value**  
-
 ```
-18,446,744,073,709,551,615
-```  
 
-**TypeScript** – use `bigint` for counters:  
+This API difference does not affect the wire format.
+
+### 2. `u64` counters in JavaScript
+
+Rust counters are `u64`. TypeScript must use `bigint` to represent their full range:
 
 ```ts
 ctr: bigint;
-```  
 
-Calling code:  
-
-```ts
 const ctr = 123n;
-```  
+```
 
-*Converting through `Number` can corrupt nonces and break decryption.*  
+Do not convert counters through `Number`; values above JavaScript’s safe-integer range may be corrupted, breaking nonce derivation and interoperability.
 
----  
+### 3. Byte-array types and key sizes
 
-### 3. Byte‑array types  
+Portable core code should use `Uint8Array`, not Node-specific `Buffer` types. Validate input lengths at public API boundaries and copy byte arrays when retaining them to prevent later mutation.
 
-**Rust**  
+| Value | Length |
+|---|---:|
+| AEAD key | 32 bytes |
+| Nonce | 12 bytes |
+| AEAD tag | 16 bytes |
+| Ed25519 private-key seed | 32 bytes |
+| Ed25519 public key | 32 bytes |
+| Ed25519 signature | 64 bytes |
+| ML-DSA private-key seed | 32 bytes |
+| ML-DSA-44 signature | 2420 bytes |
+| ML-DSA-65 signature | 3309 bytes |
+| ML-DSA-87 signature | 4627 bytes |
 
-```rust
-&[u8]          // slice
-[u8; 32]       // fixed array
-[u8; 64]       // fixed array
-```  
+ML-DSA public-key encodings are algorithm-specific and must be passed in the format expected by the implementation. In WebCrypto, import them using `"raw-public"`. Import ML-DSA private keys from 32-byte seeds using `"raw-seed"`.
 
-**TypeScript** – use `Uint8Array` (mutable, so validate lengths at every public boundary):  
+Do not silently treat PEM, PKCS#8, hex, or Base64 as raw key bytes. Add explicit converters if those formats are supported.
 
-| Field | Length (bytes) |
-|-------|----------------|
-| AEAD key | 32 |
-| Nonce | 12 |
-| AEAD tag | 16 |
-| Ed25519 public key | 32 |
-| Ed25519 private key (seed) | 32 |
-| Signature | 64 |
+### 4. WebCrypto ML-DSA support
 
-*Copy inputs when storing them to prevent accidental mutation.*  
+ML-DSA availability may vary by runtime. Use `SubtleCrypto.supports()` to detect support for the requested algorithm before attempting ML-DSA operations. If it is unavailable, reject the operation with a clear unsupported-algorithm error; do not silently substitute a different signature algorithm.
 
----  
+### 5. Portable byte handling
 
-### 4. Buffer vs. Uint8Array  
-
-- Node code often uses `Buffer`; browser code should not depend on it.  
-- Core implementation should **only** use:  
+Core implementation code should use standard typed-array APIs:
 
 ```ts
 Uint8Array
 DataView
 ArrayBuffer
-```  
+```
 
-Node‑specific conversions belong in optional adapters.  
+Node-specific conversions belong in optional adapters. In particular, the browser build must not depend on `Buffer`.
 
----  
+For array handling, `slice()` creates a copy while `subarray()` creates a view. Prefer copies for parsed frame data and stored keys when later mutation could affect them.
 
-### 5. Integer encoding  
+### 6. Integer encoding and validation
 
-**Rust (big‑endian)**  
-
-```rust
-ctr.to_be_bytes()
-pad_len.to_be_bytes()
-```  
-
-**TypeScript** – explicit big‑endian writes:  
+All multibyte integers in the v2 wire format are big-endian. Use explicit big-endian writes:
 
 ```ts
-view.setBigUint64(offset, value, false);   // 64‑bit
-view.setUint32(offset, value, false);      // 32‑bit
-```  
-
-*The final `false` forces big‑endian; using little‑endian breaks the wire format.*  
-
----  
-
-### 6. Unsigned integer validation  
-
-| Field | Valid range |
-|-------|-------------|
-| `keyId` | 0 .. 255 |
-| `nSigned` | 0 .. 255 |
-| `sigFlag` | 0 or 1 |
-| `encryption_type` | 0, 1 or 2 |
-| `padLen` | 0 .. 4,294,967,295 (`u32`) |
-| `ctr` | 0 .. 2⁶⁴‑1 (`bigint`) |
-
-*JavaScript can safely represent the full `u32` range; use `bigint` for `ctr`.*  
-
----  
-
-### 7. Array slicing semantics  
-
-- `array.slice()` → **copy**  
-- `array.subarray()` → **view**  
-
-*For parsed frames and stored keys, `slice()` is generally safer to avoid later mutation.*  
-
----  
-
-### 8. AEAD ciphertext & tag representation  
-
-**Rust** returns `ciphertext || tag` and splits into:  
-
-```rust
-ciphertext: Vec<u8>
-tag: [u8; 16]
-```  
-
-**TypeScript** must keep the same distinction and **must not**:  
-
-- Include the tag in the payload  
-- Omit the tag during serialization  
-- Authenticate the tag separately  
-- Swap order (`tag || ciphertext`)  
-
-**Wire format**:  
-
+view.setBigUint64(offset, ctr, false);
+view.setUint32(offset, padLen, false);
 ```
-header || ciphertext || tag || optional_signature
-```  
 
----  
+The final `false` selects big-endian encoding.
 
-### 9. AEAD AAD (Additional Authenticated Data)  
+| Field | Valid values |
+|---|---|
+| `key_id` | 0–255 |
+| `n_signed` | 0–255 |
+| `sig_type` | 0–4 |
+| `encryption_type` | 0–2 |
+| `pad_len` | 0–4,294,967,295 (`uint32`) |
+| `ctr` | 0–2⁶⁴−1 (`bigint`) |
 
-Exactly the encoded 17‑byte header:  
+`sig_type` 0 means unsigned; 1 is Ed25519; 2 is ML-DSA-44; 3 is ML-DSA-65; and 4 is ML-DSA-87. Signature length is determined by `sig_type`, not by a separate signature-present flag.
 
+### 7. Payload and padding
+
+The logical payload always begins with a four-byte big-endian `pad_len`, including when `pad_len` is zero:
+
+```text
+pad_len (4 bytes) || zero_padding (pad_len bytes) || plaintext
 ```
-magic
-version
-key_id
-ctr
-n_signed
-sig_flag
-encryption_type
-```  
 
-*The signature trailer is **never** part of the AAD.*  
+The plaintext begins after the four-byte length and the padding. For encrypted frames, the entire logical payload is encrypted. For unencrypted frames, it is stored directly after the header.
 
----  
+After decryption or direct payload retrieval, validate that the payload contains the four-byte length and that `pad_len` does not exceed the remaining payload. The receiver SHOULD verify that the padding bytes are zero.
 
-### 10. Nonce derivation (byte‑for‑byte identical)  
+### 8. Header, AEAD tag, and serialization
 
+The v2 header is exactly 17 bytes:
+
+```text
+magic(4) || version(1) || key_id(1) || ctr(8) ||
+n_signed(1) || sig_type(1) || encryption_type(1)
 ```
-nonce = prefix "non" || key_id || ctr.to_be_bytes()
-```  
 
-- The prefix string is the ASCII bytes `6e 6f 6e`.  
-- Counter must be eight big‑endian bytes.  
+For encrypted frames, the wire order is:
 
-*Common pitfalls:* UTF‑16 encoding of “non”, little‑endian counters, treating `keyId` as multi‑byte.  
+```text
+header || ciphertext || AEAD_tag || optional_signature
+```
 
----  
+For unencrypted frames, it is:
 
-### 11. Padding behavior  
+```text
+header || logical_payload || optional_signature
+```
+
+The AEAD tag is 16 bytes. Keep it distinct from the ciphertext in internal representations, and serialize it after the ciphertext. Do not omit it, include it in the ciphertext field while also appending it, or reverse their order.
+
+### 9. AEAD AAD and nonce derivation
+
+For encrypted frames, the complete encoded 17-byte header is the AEAD additional authenticated data:
+
+```text
+AAD = header
+```
+
+The signature trailer is not part of the AAD.
+
+The nonce is derived identically in every implementation:
+
+```text
+nonce = ASCII("non") || key_id(1 byte) || ctr.to_be_bytes()(8 bytes)
+```
+
+The prefix consists of the ASCII bytes `6e 6f 6e`; it is not UTF-16 encoded. The counter is eight big-endian bytes, and `key_id` is exactly one byte.
+
+A given `(key_id, ctr)` pair must not be reused with the same symmetric key.
+
+### 10. Signature input and trailer
+
+For every signed frame, sign or verify the SHA-256 digest of the serialized frame bytes preceding the signature trailer:
+
+```text
+encrypted:   SHA-256(header || ciphertext || AEAD_tag)
+unencrypted: SHA-256(header || logical_payload)
+```
+
+The signature trailer itself is excluded from the digest. Its length is determined by `sig_type`:
+
+| `sig_type` | Signature | Length |
+|---:|---|---:|
+| 1 | Ed25519 | 64 bytes |
+| 2 | ML-DSA-44 | 2420 bytes |
+| 3 | ML-DSA-65 | 3309 bytes |
+| 4 | ML-DSA-87 | 4627 bytes |
+
+For `sig_type == 0`, no signature trailer is present. Reject unsupported signature types and frames whose signature trailer is missing or has an incorrect length.
+
+### 11. Lease updates and failed frames
+
+Lease state should only be updated for a frame that has passed all required validation, including signature verification and AEAD authentication where applicable. In particular, a failed signature or AEAD check must not refresh or consume a lease credit.
+
+Conceptually:
 
 ```ts
-padLen === 0   // plaintext is used directly
-```  
-
-If `padLen > 0`:  
-
+const lease = { remaining: 0 };
 ```
-zero bytes × padLen || plaintext
-```  
 
-- **Encrypted mode:** padded value is encrypted.  
-- **Unencrypted mode:** padded value is stored directly.  
+A valid signed frame refreshes the lease to `n_signed - 1`. An unsigned frame with `n_signed > 0` is accepted only when the lease has credits remaining; on acceptance, it consumes one credit. When `n_signed == 0`, lease gating is disabled.
 
-Padding is removed only after decryption or direct payload retrieval.
+If multiple consumers can process frames concurrently, they must coordinate access to shared lease state.
 
-PadLen field is a 4-byte integer (big-endian) and forms the first 4 bytes of the payload whether encrypted or unencrypted.
+### 12. Error handling
 
----  
-
-### 12. Error handling  
-
-Provide a custom error class with stable codes:  
+Use stable error codes rather than matching error-message strings. The implementation should distinguish invalid signature types and unsupported algorithms from signature-verification or AEAD-authentication failures.
 
 ```ts
 try {
@@ -220,141 +194,51 @@ try {
     error instanceof MoqSecureError &&
     error.code === "AeadAuthFailed"
   ) {
-    // handle authentication failure
+    // Handle authentication failure.
   }
 }
-```  
-
-*Don’t rely on matching error‑message strings.*  
-
----  
-
-### 13. Signature verification input  
-
-- **Encrypted frames:**  
-
 ```
-SHA‑256( encoded_header || ciphertext || tag )
-```  
 
-- **Unencrypted frames:**  
+### 13. Streams and WASM interop
 
-```
-SHA‑256( encoded_header || padded_plaintext )
-```  
-
-*The 64‑byte signature trailer itself is excluded from the digest.*  
-
----  
-
-### 14. Ed25519 key formats  
-
-```ts
-privateKey: Uint8Array // 32‑byte seed
-publicKey: Uint8Array  // 32‑byte public key
-signature: Uint8Array  // 64‑byte signature
-```  
-
-*Do not silently accept PKCS#8, PEM, hex, or Base64 unless you add explicit converters.*  
-
----  
-
-### 15. Lease mutation & failed frames  
-
-```ts
-const lease = { remaining: 0 };
-```  
-
-- Signed frame **resets** lease.  
-- Unsigned frame **decrements** lease.  
-
-*Verify signature before mutating the lease; an AEAD failure should not consume a lease unit unless the protocol dictates.*  
-
-Concurrent consumers must protect the lease object themselves.  
-
----  
-
-### 16. Stream semantics  
-
-Portable abstraction:  
+A portable streaming interface can use:
 
 ```ts
 AsyncIterable<Uint8Array>
-```  
+```
 
-Adapters can support:  
+Adapters may support Web `ReadableStream`, Node.js readable streams, Rust/WASM stream wrappers, or async generators. Preserve backpressure, propagate errors, and clean up resources in `finally` blocks. Avoid full-buffering unless the operation requires it.
 
-- Web `ReadableStream`  
-- Node.js readable streams  
-- Rust/WASM async streams  
-- JS async generators  
+For WASM interop, bindings may expose typed arrays, copied arrays, pointers and lengths, promises, callbacks, or stream wrappers. Copy data unless ownership and lifetime are explicit; a Rust-owned buffer may not remain valid after a call returns.
 
-**Important stream properties:** backpressure, cancellation, cleanup in `finally`, error propagation, avoiding full‑buffering, preserving chunk boundaries only when required.  
+### 14. Browser and Node packaging
 
----  
-
-### 17. WASM interop  
-
-When Rust compiles to WebAssembly, bindings may expose:  
-
-- `Uint8Array` buffers  
-- Copied byte arrays  
-- Pointers & lengths  
-- Promises / callbacks  
-- Rust stream wrappers  
-- Web Streams  
-
-*Copy data unless ownership/lifetime is explicit; a Rust‑owned buffer may be invalid after the call.*  
-
----  
-
-### 18. Browser & Node packaging  
-
-Core code **must not** import Node‑only modules:
+Keep Node-only imports out of the core and browser builds:
 
 ```ts
 import { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
-```  
-
-Use conditional exports, e.g.:
-
 ```
-moq-secure
-moq-secure/node
-moq-secure/browser
-```  
 
-Target `tsconfig`:
+Use optional Node adapters or conditional exports where needed. A browser-compatible TypeScript configuration may include:
 
 ```json
 {
   "lib": ["ES2022", "DOM", "DOM.Iterable"]
 }
-```  
+```
 
----  
+### 15. Tests and compatibility
 
-### 19. Randomness  
-
-Nonce is deterministic (`keyId` + `ctr`).  Counter uniqueness is **critical** – never reuse the same `(keyId, ctr)` pair with ChaCha20‑Poly1305.
-
-Care should be taken during any key-generation additions to the code, ensuring randomness.
-
----  
-
-### 20. Tests
-
-Run **rust** tests, from monorepo root (script generates test vectors first, populating `frames.json` file in the `test-vectors` folder):
+Run the Rust and JavaScript test suites from the monorepo root:
 
 ```bash
 npm run test-rust
-```
-
-Run **javascript** tests, from monorepo root (script generates test vectors first, populating `frames.json` file in the `test-vectors` folder):
-
-```bash
 npm test
 ```
 
-*Wire format and cryptographic bytes are the compatibility boundaries; internal class names, module layout, or async vs sync APIs may differ.* 
+If the scripts generate test vectors, ensure the generated vectors are available to the tests. Compare serialized bytes and cryptographic inputs across implementations; those are the compatibility boundaries. Internal class names, module layout, and synchronous versus asynchronous APIs may differ.
+
+### 16. Deprecated v1 differences
+
+Version 1 is deprecated. Version 2 changes the version byte to `2` and replaces the v1 `sig_flag` with `sig_type`, which identifies the signature algorithm and determines the trailer length. Implementations must not parse v1 frames as v2 frames.
