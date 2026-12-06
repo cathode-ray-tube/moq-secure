@@ -1,4 +1,4 @@
-![moq-secure-frame-layout](./assets/moq-secure-frame-layout-new.jpeg)
+![moq-secure-frame-layout](https://github.com/cathode-ray-tube/moq-secure/blob/main/assets/moq-secure-frame-layout-new.jpeg)
 
 # MoQ-Secure Wire Format
 
