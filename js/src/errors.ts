@@ -5,6 +5,8 @@ export type MoqSecureErrorCode =
   | "InvalidSigType"
   | "TruncatedFrame"
   | "CiphertextTooShort"
+  | "InvalidEncryptedFlag"
+  | "InvalidSigFlag"
   | "AeadAuthFailed"
   | "InvalidSignature"
   | "SigningMismatch"
@@ -37,13 +39,17 @@ export class MoqSecureError extends Error {
   }
 
   static unsupportedVersion(version: number): MoqSecureError {
-    return new MoqSecureError("UnsupportedVersion", `unsupported version: ${version}`, version);
+    return new MoqSecureError(
+      "UnsupportedVersion",
+      `unsupported version: ${version}`,
+      version,
+    );
   }
 
   static unsupportedAlgorithm(algorithm: number | string): MoqSecureError {
     return new MoqSecureError(
       "UnsupportedAlgorithm",
-      `unsupported algorithm: ${algorithm}`,
+      `unsupported AEAD algorithm: ${algorithm}`,
       typeof algorithm === "number" ? algorithm : undefined,
     );
   }
