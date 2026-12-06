@@ -20,8 +20,8 @@ pub enum MoqSecureError {
     #[error("invalid padding length")]
     InvalidPadLength,
 
-    #[error("invalid sigFlag: expected 0 or 1, got {0}")]
-    InvalidSigFlag(u8),
+    #[error("unsupported signature type: {0}")]
+    InvalidSigType(u8),
 
     #[error("AEAD authentication failed")]
     AeadAuthFailed,
