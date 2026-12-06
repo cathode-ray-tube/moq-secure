@@ -1,6 +1,6 @@
-import { EncryptionType, type SigningAlgorithm } from "./constants.js";
+import { EncryptionType, SignatureType } from "./constants.js";
 import { MoqSecureError } from "./errors.js";
-import { encryptFrame } from "./wire.js";
+import { encryptFrame, type SigningAlgorithm } from "./wire.js";
 import type { KeyStore } from "./keys.js";
 
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;
@@ -14,7 +14,7 @@ export interface MoqSecureEncrypterProps {
   signingPrivateKey: Uint8Array;
   signingAlgorithm: SigningAlgorithm;
   keyId: number;
-  encryptionType?: (typeof EncryptionType)[keyof typeof EncryptionType];
+  encryptionType?: EncryptionType;
   nSigned: number;
   padLen: number;
   initialCtr?: bigint;
@@ -25,7 +25,7 @@ export class MoqSecureEncrypter implements FrameEncrypter {
   readonly signingPrivateKey: Uint8Array;
   readonly signingAlgorithm: SigningAlgorithm;
   readonly keyId: number;
-  readonly encryptionType: (typeof EncryptionType)[keyof typeof EncryptionType];
+  readonly encryptionType: EncryptionType;
   readonly nSigned: number;
   readonly padLen: number;
 
@@ -42,9 +42,15 @@ export class MoqSecureEncrypter implements FrameEncrypter {
     if (!Number.isInteger(props.padLen) || props.padLen < 0 || props.padLen > 0xffff_ffff) {
       throw new RangeError("padLen must be a uint32");
     }
+    if (![SignatureType.ED25519, SignatureType.ML_DSA_44, SignatureType.ML_DSA_65, SignatureType.ML_DSA_87]
+      .includes(props.signingAlgorithm)) {
+      throw new RangeError("unsupported signingAlgorithm");
+    }
 
-    const ctr = props.initialCtr ?? 0n;
-    if (ctr < 0n || ctr > MAX_U64) throw new RangeError("initialCtr must fit in uint64");
+    const initialCtr = props.initialCtr ?? 0n;
+    if (initialCtr < 0n || initialCtr > MAX_U64) {
+      throw new RangeError("initialCtr must fit in an unsigned 64-bit integer");
+    }
 
     this.keyStore = props.keyStore;
     this.signingPrivateKey = props.signingPrivateKey.slice();
@@ -53,7 +59,7 @@ export class MoqSecureEncrypter implements FrameEncrypter {
     this.encryptionType = props.encryptionType ?? EncryptionType.AES_256_GCM;
     this.nSigned = props.nSigned;
     this.padLen = props.padLen;
-    this.#ctr = ctr;
+    this.#ctr = initialCtr;
   }
 
   nextCounter(): bigint {
@@ -65,13 +71,9 @@ export class MoqSecureEncrypter implements FrameEncrypter {
     return this.#ctr++;
   }
 
-  #shouldSign(): boolean {
-    return this.nSigned !== 0 && this.#frameCount % this.nSigned === 0;
-  }
-
   async encrypt(plaintext: Uint8Array): Promise<Uint8Array> {
     const ctr = this.#takeCounter();
-    const shouldSign = this.#shouldSign();
+    const shouldSign = this.nSigned !== 0 && this.#frameCount % this.nSigned === 0;
     this.#frameCount++;
 
     const frame = await encryptFrame(
