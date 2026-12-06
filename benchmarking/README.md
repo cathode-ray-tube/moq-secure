@@ -1,4 +1,4 @@
-# Browser benchmarks
+# Browser benchmarks (Chrome only)
 
 These scripts benchmark Web Crypto ML-DSA signing and verification in a browser.
 
