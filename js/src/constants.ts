@@ -4,7 +4,7 @@ export const VERSION = 2;
 
 export const AEAD_TAG_LEN = 16;
 export const PAD_LEN_FIELD_LEN = 4;
-export const FIXED_HEADER_LEN = 18;
+export const FIXED_HEADER_LEN = 17;
 
 export const SignatureType = {
   UNSIGNED: 0,
