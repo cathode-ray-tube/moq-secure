@@ -498,13 +498,20 @@ pub fn encrypt_frame(
         return Err(MoqSecureError::UnsupportedAlgorithm(encryption_type));
     }
 
+    let should_sign = n_signed != 0 && maybe_sign;
+    let sig_type = if should_sign {
+        broadcaster_private_key.signature_type()
+    } else {
+        SignatureType::Unsigned
+    };
+
     let header = WireHeader {
         magic: MAGIC,
         version: VERSION,
         key_id,
         ctr,
         n_signed,
-        sig_type: SIG_UNSIGNED,
+        sig_type: sig_type.into(),
         encryption_type,
     };
 
@@ -543,21 +550,22 @@ pub fn encrypt_frame(
         }
     };
 
-    if n_signed != 0 && maybe_sign {
-        frame.header.sig_type =
-            broadcaster_private_key.signature_type().into();
-
+    if should_sign {
         let digest = frame.digest_for_signature();
-        let (sig_type, signature) =
+        let (signed_type, signature) =
             sign_digest(broadcaster_private_key, &digest)?;
 
-        debug_assert_eq!(u8::from(sig_type), frame.header.sig_type);
+        if signed_type != sig_type {
+            return Err(MoqSecureError::SigningMismatch);
+        }
+
         frame.signature = Some(signature);
     }
 
     frame.header.validate()?;
     Ok(frame)
 }
+
 
 pub fn decrypt_frame(
     key_store: &dyn KeyStore,
