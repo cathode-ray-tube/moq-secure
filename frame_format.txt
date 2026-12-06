@@ -10,4 +10,4 @@ payload:
  - zero padding(pad_len)
  - plaintext
 tag(16, encrypted frames only)
-signature(64, signed frames only)
+signature(64 or more, signed frames only)
