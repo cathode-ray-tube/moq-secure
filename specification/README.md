@@ -1,60 +1,69 @@
-![moq-secure frame layout](https://github.com/cathode-ray-tube/moq-secure/blob/main/assets/moq-secure-layout.jpeg)
-### The above diagram shows the frame layout, which is nested entirely within the payload of a MOQ frame.
+# MoQ-Secure Wire Format
 
+This document specifies version 2 of the MoQ-Secure frame format. A MoQ-Secure frame is carried entirely inside the payload of a MoQ frame; the transport treats its bytes as opaque.
 
-# Encryption (ChaCha20-Poly1305 or AES-256-GCM) and Ed25519 Signing
+## 1. Goals and scope
 
-This document defines a wire format for encrypted media payloads transmitted via Media over QUIC (MoQ).
+Version 2 provides:
 
-## Goals
+- Optional payload encryption using ChaCha20-Poly1305 or AES-256-GCM.
+- Optional frame signing with Ed25519 or ML-DSA-44, ML-DSA-65, or ML-DSA-87.
+- A signature type identifier in the header, allowing the receiver to determine the signature algorithm and trailer length.
+- A frame counter and signed-frame lease mechanism for lossy delivery and late joining.
 
-- Encrypt only the media payload; the transport treats the bytes as opaque.
-- Nest the entire MoQ-Secure frame inside the MoQ frame payload.
-- Support ChaCha20-Poly1305 and AES-256-GCM, ensuring performance across devices.
-- Provide authenticity through Ed25519 signatures on selected frames.
-- Indicate signing frequency through `n_signed` value.
-- Make encryption and signing each optional.
-- Allow encryption to be disabled with `encryption_type == 0`.
-- Allow signing to be disabled with `n_signed == 0`.
-- Support lossy delivery and late joining through a frame counter and signed-frame lease system.
-- Keep all variable-length payload data inside the encrypted portion of encrypted frames.
+Handshake and out-of-band key exchange are outside this specification. For example, peers may exchange key material through an application service or another agreed channel.
 
-> Handshake and out-of-band key exchange are performed separately, such as through a WebSocket/HTTP server or by sharing keys in person using a QR code.
-
----
-
-## 1. Wire Format
+## 2. Wire format
 
 All integer fields are big-endian unless otherwise stated.
 
-Each frame is serialized in this order:
+A frame is serialized as:
 
 ```text
-header
-payload
-optional AEAD tag
-optional Ed25519 signature
+header || payload || optional_aead_tag || optional_signature
 ```
 
-### 1.1 Unencrypted header
-
-The header is always 17 bytes and is parsed before processing the payload.
+The fixed header is **17 bytes**:
 
 | Field | Type | Size | Description |
 |---|---|---:|---|
-| `magic` | `bytes[4]` | 4 bytes | Constant ASCII magic value `MOQS`: `0x4d 0x4f 0x51 0x53` |
-| `version` | `uint8` | 1 byte | Wire-format version; initially `1` |
-| `key_id` | `uint8` | 1 byte | Selects the symmetric key and supports key rotation |
-| `ctr` | `uint64` | 8 bytes | Frame counter; randomly initialized, then incremented |
-| `n_signed` | `uint8` | 1 byte | Signing and lease parameter |
-| `sig_flag` | `uint8` | 1 byte | `0` = no signature; `1` = 64-byte signature follows the payload |
-| `encryption_type` | `uint8` | 1 byte |  `0` = unencrypted; `1` = ChaCha20-Poly1305; `2` = AES-256-GCM; |
+| `magic` | `bytes[4]` | 4 bytes | ASCII `MOQS` (`0x4d 0x4f 0x51 0x53`) |
+| `version` | `uint8` | 1 byte | MUST be `2` |
+| `key_id` | `uint8` | 1 byte | Selects the symmetric key; supports key rotation |
+| `ctr` | `uint64` | 8 bytes | Frame counter |
+| `n_signed` | `uint8` | 1 byte | Signing interval and lease parameter |
+| `sig_type` | `uint8` | 1 byte | Signature algorithm; see below |
+| `encryption_type` | `uint8` | 1 byte | Encryption algorithm; see below |
 
-The header does **not** contain `pad_len`. The `pad_len` field is the first four bytes of the payload and is encrypted when `encrypted == 1`.
+The header does not include `pad_len`. For encrypted frames, `pad_len` is inside the encrypted payload.
 
-### 1.2 Payload format
+### 2.1 Signature type identifiers
 
-The logical payload is always:
+| `sig_type` | Algorithm | Signature length |
+|---:|---|---:|
+| `0` | Unsigned | 0 bytes |
+| `1` | Ed25519 | 64 bytes |
+| `2` | ML-DSA-44 | 2420 bytes |
+| `3` | ML-DSA-65 | 3309 bytes |
+| `4` | ML-DSA-87 | 4627 bytes |
+
+Any other `sig_type` is invalid and MUST be rejected as an unsupported signature type.
+
+`sig_type == 0` means no signature trailer is present. For `sig_type` values 1–4, the corresponding signature trailer MUST be present and MUST have exactly the length shown above.
+
+### 2.2 Encryption type identifiers
+
+| `encryption_type` | Algorithm | AEAD tag |
+|---:|---|---:|
+| `0` | No encryption | None |
+| `1` | ChaCha20-Poly1305 | 16 bytes |
+| `2` | AES-256-GCM | 16 bytes |
+
+Any other `encryption_type` is invalid.
+
+## 3. Payload format
+
+The logical payload is:
 
 ```text
 pad_len       (4 bytes, big-endian)
@@ -62,197 +71,115 @@ zero_padding  (pad_len bytes)
 plaintext     (remaining bytes)
 ```
 
-`pad_len` specifies the number of zero-padding bytes prepended to the plaintext.
+`pad_len` is the number of zero-padding bytes prepended to the plaintext.
 
-#### Encrypted frames
+### 3.1 Encrypted frames
 
-For encrypted frames, the complete logical payload is encrypted:
-
-```text
-ciphertext = ChaCha20-Poly1305(
-    key,
-    nonce,
-    payload,
-    AAD
-)
-```
-
-The frame contains:
+For `encryption_type` 1 or 2, the entire logical payload is encrypted:
 
 ```text
-header
-ciphertext
-aead_tag
-optional signature
+ciphertext = AEAD_Encrypt(key, nonce, logical_payload, AAD)
 ```
 
-The ciphertext includes the encrypted `pad_len` field, zero padding, and plaintext. Its length is equal to the unencrypted logical payload length.
-
-The AEAD tag is 16 bytes.
-
-#### Signing-only frames
-
-For frames where `encrypted == 0`, no AEAD operation is performed. The frame contains:
+The serialized frame contains:
 
 ```text
-header
-pad_len
-zero_padding
-plaintext
-optional signature
+header || ciphertext || aead_tag || optional_signature
 ```
 
-No AEAD tag is present.
+The ciphertext has the same length as the logical payload. The AEAD tag is 16 bytes.
 
----
+### 3.2 Unencrypted frames
 
-## 2. Nonce Derivation
-
-The 12-byte ChaCha20-Poly1305 nonce is derived from `key_id` and `ctr`; it is not transmitted in the frame.
-
-Use the following derivation:
+For `encryption_type == 0`, no AEAD operation or tag is used. The frame contains:
 
 ```text
-nonce_tag = ASCII("non")
-nonce = nonce_tag || key_id(1 byte) || ctr(8 bytes)
+header || pad_len || zero_padding || plaintext || optional_signature
 ```
 
-In hexadecimal, `nonce_tag` is:
+## 4. Nonce derivation
+
+For encrypted frames, the 12-byte nonce is derived from `key_id` and `ctr`; it is not transmitted:
 
 ```text
-6e 6f 6e
+nonce = ASCII("non") || key_id(1 byte) || ctr(8 bytes)
 ```
 
-Both the sender and receiver MUST use the same nonce derivation.
+The ASCII bytes for `"non"` are `0x6e 0x6f 0x6e`.
 
-A given `(key_id, ctr)` pair MUST NOT be reused with the same symmetric key.
+A sender MUST NOT reuse the same `(key_id, ctr)` pair with the same symmetric key.
 
----
+## 5. AEAD additional authenticated data
 
-## 3. AEAD Additional Authenticated Data
-
-When `encrypted == 1`, the AEAD additional authenticated data is the complete unencrypted header:
+For encrypted frames, the complete 17-byte header is the AEAD additional authenticated data:
 
 ```text
-AAD =
-    magic ||
-    version ||
-    key_id ||
-    ctr ||
-    n_signed ||
-    sig_flag ||
-    encrypted
+AAD = header
 ```
 
-`pad_len` is **not** included in the AAD because it is part of the encrypted payload.
+The sender encrypts the logical payload using the symmetric key selected by `key_id`, the derived nonce, and this AAD. The receiver MUST use the same values when decrypting.
 
-The sender encrypts using:
+## 6. Signatures
 
-- the symmetric key selected by `key_id`;
-- the derived `nonce12`;
-- the AAD defined above;
-- the logical payload:
+A signature trailer follows the payload and, for encrypted frames, the AEAD tag. Its size is determined by `sig_type`.
+
+The signature covers the frame bytes preceding the signature trailer:
 
 ```text
-pad_len || zero_padding || plaintext
+signed_bytes = header || payload_area || optional_aead_tag
+digest = SHA-256(signed_bytes)
+signature = Sign(digest, private_key)
 ```
 
-The result is:
+For an encrypted frame, `payload_area` is the ciphertext. For an unencrypted frame, it is the logical payload.
 
-```text
-ciphertext || aead_tag
-```
+The signature trailer is not included in the AEAD AAD. A receiver MUST verify a present signature against the matching signature algorithm and public key.
 
-For `encrypted == 0`, no AEAD operation or AEAD tag is used.
+### 6.1 Ed25519
 
----
+For `sig_type == 1`, the signature is exactly 64 bytes. The Ed25519 operation signs or verifies the 32-byte SHA-256 digest defined above.
 
-## 4. Ed25519 Signatures
+### 6.2 ML-DSA
 
-A signature, when present, is appended after the payload and after the AEAD tag for encrypted frames.
+For `sig_type` 2, 3, or 4, the signature is produced or verified using the corresponding ML-DSA parameter set and the 32-byte digest defined above. The signature length MUST match the value in the signature type table.
 
-### 4.1 Signature trailer
+Implementations using WebCrypto MUST:
 
-If `sig_flag == 1`:
+- Detect support for the requested ML-DSA algorithm at runtime using `SubtleCrypto.supports()`.
+- Reject an unsupported algorithm with a clear error rather than silently substituting another algorithm.
+- Import ML-DSA private keys from 32-byte seeds using the `"raw-seed"` format.
+- Import ML-DSA public keys using the `"raw-public"` format.
 
-```text
-ed25519_signature
-```
+The sender and receiver MUST agree on the algorithm and key material. Key encoding and exchange are otherwise out of band.
 
-A signature is exactly 64 bytes.
+## 7. Signing interval and lease
 
-If `sig_flag == 0`, no signature bytes are appended.
+`n_signed` indicates whether signing and lease gating are enabled and, when enabled, the lease length.
 
-There is no fixed signature slot in the header.
-
-### 4.2 Data covered by the signature
-
-The signature covers everything in the frame except the signature itself.
-
-For an encrypted frame:
-
-```text
-signed_bytes = header || ciphertext || aead_tag
-```
-
-For an unencrypted frame:
-
-```text
-signed_bytes = header || pad_len || zero_padding || plaintext
-```
-
-The sender computes:
-
-```text
-digest = SHA256(signed_bytes)
-signature = Ed25519.Sign(digest, broadcaster_private_key)
-```
-
-The resulting 64-byte signature is appended to the frame.
-
-Signature bytes are not included in AEAD AAD.
-
----
-
-## 5. Signing Modes and Lease System
-
-### 5.1 Signing disabled
+### 7.1 Signing disabled
 
 When `n_signed == 0`:
 
-- The sender MUST set `sig_flag == 0`.
-- The sender MUST NOT append a signature.
-- The receiver MUST NOT perform Ed25519 verification.
-- The receiver MUST NOT apply lease gating.
-- Frames are accepted based on the encryption and AEAD rules only.
+- `sig_type` MUST be `0`.
+- No signature trailer is present.
+- The receiver MUST NOT perform signature verification or lease gating.
 
-A frame with `n_signed == 0` and `sig_flag == 1` is invalid and SHOULD be dropped.
+A frame with `n_signed == 0` and `sig_type != 0` is invalid.
 
-### 5.2 Signing enabled
+### 7.2 Signing enabled
 
 When `n_signed > 0`:
 
-- Signed frames have `sig_flag == 1`.
-- Unsigned frames have `sig_flag == 0`.
-- A signed frame refreshes the receiver's lease.
-- An unsigned frame is accepted only while the receiver has remaining lease credits.
+- A signed frame uses a nonzero `sig_type` and includes the matching signature trailer.
+- An unsigned frame uses `sig_type == 0` and has no signature trailer.
+- A valid signed frame refreshes the receiver’s lease.
+- An unsigned frame is accepted only while the receiver has lease credits remaining.
 
-`n_signed` determines the signing interval:
+The sender’s signing schedule is application-defined. For example, `n_signed == 1` can be used to sign every frame; larger values allow a signed frame to authorize subsequent unsigned frames.
 
-- `n_signed == 1`: every frame is signed.
-- `n_signed == 30`: one frame is signed for every 30-frame interval, depending on the sender's scheduling policy.
+### 7.3 Lease handling
 
-The sender SHOULD use a consistent signing schedule for a stream.
-
-### 5.3 Lease behavior
-
-The receiver maintains:
-
-```text
-lease_remaining
-```
-
-The initial value is zero.
+The receiver initializes `lease_remaining` to zero.
 
 For a valid signed frame:
 
@@ -260,275 +187,63 @@ For a valid signed frame:
 lease_remaining = n_signed - 1
 ```
 
-For an unsigned frame:
+For an unsigned frame when `n_signed > 0`:
 
-- accept the frame only if `lease_remaining > 0`;
-- after accepting it, decrement `lease_remaining` by one;
-- drop it if `lease_remaining == 0`.
+- Accept it only if `lease_remaining > 0`.
+- After accepting it, decrement `lease_remaining` by one.
+- Reject it if `lease_remaining == 0`.
 
-This allows signed frames to authorize a bounded number of subsequent unsigned frames while limiting the effect of unauthenticated data.
+When `n_signed == 0`, skip lease handling.
 
----
+## 8. Receiver processing
 
-## 6. Receiver Processing
+A receiver MUST know the enclosing MoQ payload boundary to determine the MoQ-Secure frame length.
 
-The receiver processes each frame as follows.
+1. **Parse and validate the header.** Check the magic, require `version == 2`, and validate `sig_type`, `encryption_type`, and the `n_signed`/`sig_type` combination.
+2. **Determine trailer sizes.** Use `sig_type` to determine the signature length. If `encryption_type` is 1 or 2, reserve 16 bytes immediately before the signature trailer for the AEAD tag. Reject frames too short to contain the header and declared trailers.
+3. **Verify a present signature.** For `sig_type != 0`, compute the SHA-256 digest of the header, payload area, and optional AEAD tag, then verify the signature. Reject the frame if verification fails.
+4. **Apply lease gating.** When `n_signed > 0`, accept a successfully verified signed frame and refresh the lease. Accept an unsigned frame only if lease credits remain, then decrement the lease. When `n_signed == 0`, skip this step.
+5. **Decrypt if required.** For `encryption_type` 1 or 2, derive the nonce and decrypt using the selected key and the complete header as AAD. Reject the frame if AEAD authentication fails.
+6. **Parse padding.** The logical payload MUST contain at least four bytes for `pad_len`. Reject the frame if `pad_len` exceeds the number of bytes remaining after that field. The receiver SHOULD verify that all padding bytes are zero and SHOULD reject the frame if any are nonzero.
+7. **Deliver plaintext.** The plaintext begins immediately after the four-byte `pad_len` field and the `pad_len` padding bytes.
 
-### Step 1: Parse the header
-
-Read:
-
-```text
-magic
-version
-key_id
-ctr
-n_signed
-sig_flag
-encryption_type
-```
-
-Validate the magic, supported version, and flag values.
-
-The header length is 17 bytes.
-
-### Step 2: Determine the frame sections
-
-The frame layout is:
-
-```text
-17-byte header
-payload
-optional 16-byte AEAD tag
-optional 64-byte signature
-```
-
-The receiver must know the enclosing MOQ payload boundary so it can determine the payload length.
-
-If `sig_flag == 1`, reserve the final 64 bytes for the signature trailer.
-
-If `encryption_type != 0` , reserve the 16 bytes immediately before the optional signature for the AEAD tag.
-
-The remaining bytes are the payload or ciphertext.
-
-### Step 3: Verify the signature, when enabled
-
-If `n_signed > 0` and `sig_flag == 1`:
-
-1. Compute `signed_bytes` as the header plus the payload area and, for encrypted frames, the AEAD tag.
-2. Compute:
-
-   ```text
-   digest = SHA256(signed_bytes)
-   ```
-
-3. Verify the signature using the broadcaster's previously published Ed25519 public key.
-4. Drop the frame if verification fails.
-
-If `n_signed > 0` and `sig_flag == 0`, do not perform signature verification.
-
-If `n_signed == 0`, `sig_flag` must be zero and no signature is processed.
-
-### Step 4: Apply lease gating
-
-When `n_signed > 0`:
-
-- For a successfully verified signed frame:
-  - accept the frame;
-  - set `lease_remaining = n_signed - 1`.
-- For an unsigned frame:
-  - accept only if `lease_remaining > 0`;
-  - decrement `lease_remaining` after accepting it;
-  - otherwise drop the frame.
-
-When `n_signed == 0`, skip lease gating.
-
-### Step 5: Decrypt or obtain the logical payload
-
-For an encrypted frame:
-
-1. Derive `nonce12` from `key_id` and `ctr`.
-2. Use the symmetric key selected by `key_id`.
-3. Use the header as AAD:
-
-   ```text
-   magic || version || key_id || ctr || n_signed || sig_flag || encrypted
-   ```
-
-4. Decrypt and authenticate the ciphertext using the AEAD tag.
-5. Drop the frame if authentication fails.
-
-The decrypted result is:
-
-```text
-pad_len || zero_padding || plaintext
-```
-
-For an unencrypted frame, the payload is already:
-
-```text
-pad_len || zero_padding || plaintext
-```
-
-### Step 6: Parse padding and deliver plaintext
-
-Read the first four bytes of the logical payload as a big-endian `uint32`:
-
-```text
-pad_len
-```
-
-Let the remaining logical payload length be `N`.
-
-The receiver MUST verify:
-
-```text
-pad_len <= N - 4
-```
-
-The zero-padding region is:
-
-```text
-logical_payload[4 .. 4 + pad_len)
-```
-
-The usable plaintext begins after the four-byte `pad_len` field and the padding:
-
-```text
-usable_plaintext =
-    logical_payload[4 + pad_len .. N)
-```
-
-The receiver SHOULD verify that every byte in the padding region is zero. If the padding is nonzero, the frame SHOULD be dropped.
-
-Deliver `usable_plaintext` to the playback or decoding pipeline.
-
----
-
-## 7. Frame Size
-
-The fixed header is:
-
-```text
-magic             4 bytes
-version           1 byte
-key_id            1 byte
-ctr               8 bytes
-n_signed          1 byte
-sig_flag          1 byte
-encryption_type   1 byte
-                  = 17 bytes
-```
+## 9. Frame size
 
 Let:
 
-- `P` = plaintext length;
-- `pad_len` = number of zero-padding bytes;
-- `N = 4 + pad_len + P` = logical payload length, including the four-byte `pad_len` field;
-- AEAD tag size = 16 bytes;
-- Ed25519 signature size = 64 bytes.
+- `P` = plaintext length.
+- `pad_len` = number of zero-padding bytes.
+- `N = 4 + pad_len + P` = logical payload length.
+- `S` = signature length for `sig_type` (0, 64, 2420, 3309, or 4627 bytes).
+- `T` = AEAD tag length (16 bytes when encrypted; otherwise 0).
 
-Total frame sizes are:
+Then:
 
-| `encryption_type` | `sig_flag` | Total size |
-|---:|---:|---:|
-| `2` — AES-256-GCM | `1` | `17 + N + 16 + 64 = 97 + N` |
-| `2` — AES-256-GCM | `0` | `17 + N + 16 = 33 + N` |
-| `1` — ChaCha20-Poly1305 | `1` | `17 + N + 16 + 64 = 97 + N` |
-| `1` — ChaCha20-Poly1305 | `0` | `17 + N + 16 = 33 + N` |
-| `0` — unencrypted | `1` | `17 + N + 64 = 81 + N` |
-| `0` — unencrypted | `0` | `17 + N` |
+```text
+total_frame_size = 17 + N + T + S
+```
 
-Therefore:
+Equivalently:
 
-| `encryption_type` | `sig_flag` | Total size |
-|---:|---:|---:|
-| `2` — AES-256-GCM | `1` | `101 + pad_len + P` |
-| `2` — AES-256-GCM | `0` | `37 + pad_len + P` |
-| `1` — ChaCha20-Poly1305 | `1` | `101 + pad_len + P` |
-| `1` — ChaCha20-Poly1305 | `0` | `37 + pad_len + P` |
-| `0` — unencrypted | `1` | `85 + pad_len + P` |
-| `0` — unencrypted | `0` | `21 + pad_len + P` |
+```text
+total_frame_size = 21 + pad_len + P + T + S
+```
 
-By utilizing the *lease system* and signing only *some* frames, bytes overhead and performance hit can be reduced, particularly benefiting low-spec devices.
+## 10. Invalid frames
 
----
+A receiver MUST reject a frame if any of the following apply:
 
-## 8. Invalid Frames
-
-A receiver SHOULD drop a frame if any of the following conditions apply:
-
-- `magic` is incorrect.
-- `version` is unsupported.
-- `encrypted` is not `0`, `1` or `2`.
-- `sig_flag` is not `0` or `1`.
-- `n_signed == 0` but `sig_flag == 1`.
-- The frame is too short for its declared tag or signature.
-- A required signature fails Ed25519 verification.
-- An encrypted frame fails AEAD authentication.
+- The magic is incorrect or the version is not 2.
+- `sig_type` or `encryption_type` has an unsupported value.
+- `n_signed == 0` but `sig_type != 0`.
+- The frame is too short for its header, declared AEAD tag, or declared signature.
+- A present signature has the wrong length or fails verification.
+- AEAD authentication fails.
 - The logical payload is shorter than four bytes.
 - `pad_len` exceeds the available payload after the four-byte length field.
-- The padding bytes are not all zero.
+- Padding bytes are nonzero, if the receiver enforces the recommended zero-padding check.
 - The frame violates the applicable lease rules.
 
----
+## 11. Version 1 compatibility note
 
-## Implementation Checklist
-
-Both sender and receiver MUST agree on:
-
-- Header field order and sizes:
-
-  ```text
-  magic(4) ||
-  version(1) ||
-  key_id(1) ||
-  ctr(8) ||
-  n_signed(1) ||
-  sig_flag(1) ||
-  encryption_type(1)
-  ```
-
-- Big-endian encoding for `ctr` and `pad_len`.
-- The logical payload format:
-
-  ```text
-  pad_len(4) || zero_padding(pad_len) || plaintext
-  ```
-
-- Nonce derivation:
-    
-  ```text
-  "non" || key_id || ctr
-  ```
-    
-- AEAD AAD:
-    
-  ```text
-  header
-  ```
-    
-- Encrypted-frame layout:
-    
-  ```text
-  header || ciphertext || aead_tag || optional_signature
-  ```
-    
-- Unencrypted-frame layout:
-    
-  ```text
-  header || pad_len || zero_padding || plaintext || optional_signature
-  ```
-
-- Signature input:
-  - encrypted: `header || ciphertext || aead_tag`;
-  - unencrypted: `header || payload`.
-
-- Ed25519 signing of `SHA256(signed_bytes)`.
-- Signature and AEAD tag sizes:
-  - Ed25519 signature: 64 bytes;
-  - Poly1305 tag: 16 bytes.
-- Lease handling:
-  - valid signed frame sets `lease_remaining = n_signed - 1`;
-  - unsigned frames consume one lease credit;
-  - unsigned frames are rejected when no credits remain.
+Version 1 is deprecated and is not part of this specification. Version 2 changes the version byte from 1 to 2 and replaces the v1 `sig_flag` field with `sig_type`, which identifies both unsigned frames and the signature algorithm. Consequently, signature trailers in v2 may be variable-length. Version 1 frames MUST NOT be interpreted as version 2 frames.
