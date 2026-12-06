@@ -4,7 +4,7 @@ export const VERSION = 2;
 
 export const AEAD_TAG_LEN = 16;
 export const PAD_LEN_FIELD_LEN = 4;
-export const FIXED_HEADER_LEN = 17;
+export const FIXED_HEADER_LEN = 18;
 
 export const SignatureType = {
   UNSIGNED: 0,
@@ -17,12 +17,6 @@ export const SignatureType = {
 export type SignatureType =
   (typeof SignatureType)[keyof typeof SignatureType];
 
-export type SigningAlgorithm =
-  | "Ed25519"
-  | "ML-DSA-44"
-  | "ML-DSA-65"
-  | "ML-DSA-87";
-
 export const SIGNATURE_LENGTH: Record<SignatureType, number> = {
   [SignatureType.UNSIGNED]: 0,
   [SignatureType.ED25519]: 64,
@@ -31,10 +25,7 @@ export const SIGNATURE_LENGTH: Record<SignatureType, number> = {
   [SignatureType.ML_DSA_87]: 4627,
 };
 
-/**
- * Encryption algorithm identifiers used in the wire header.
- * These numeric values are part of the protocol and must remain stable.
- */
+/** Encryption algorithm identifiers used in the wire header. */
 export const EncryptionType = {
   NONE: 0,
   CHACHA20_POLY1305: 1,
@@ -43,14 +34,3 @@ export const EncryptionType = {
 
 export type EncryptionType =
   (typeof EncryptionType)[keyof typeof EncryptionType];
-
-export function signatureTypeForAlgorithm(
-  algorithm: SigningAlgorithm,
-): SignatureType {
-  switch (algorithm) {
-    case "Ed25519": return SignatureType.ED25519;
-    case "ML-DSA-44": return SignatureType.ML_DSA_44;
-    case "ML-DSA-65": return SignatureType.ML_DSA_65;
-    case "ML-DSA-87": return SignatureType.ML_DSA_87;
-  }
-}
