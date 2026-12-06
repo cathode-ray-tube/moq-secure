@@ -77,6 +77,17 @@ pub enum SigningKey<'a> {
     MlDsa87(&'a fips204::ml_dsa_87::PrivateKey),
 }
 
+impl SigningKey<'_> {
+    fn signature_type(&self) -> SignatureType {
+        match self {
+            Self::Ed25519(_) => SignatureType::Ed25519,
+            Self::MlDsa44(_) => SignatureType::MlDsa44,
+            Self::MlDsa65(_) => SignatureType::MlDsa65,
+            Self::MlDsa87(_) => SignatureType::MlDsa87,
+        }
+    }
+}
+
 pub enum VerifyingKey<'a> {
     Ed25519(&'a ed25519_dalek::VerifyingKey),
     MlDsa44(&'a fips204::ml_dsa_44::PublicKey),
@@ -270,7 +281,24 @@ impl Frame {
         }
     }
 
-    pub fn serialize(&self) -> Vec<u8> {
+    pub fn serialize(&self) -> Result<Vec<u8>, MoqSecureError> {
+        self.header.validate()?;
+
+        let sig_type = SignatureType::try_from(self.header.sig_type)?;
+        match (sig_type, self.signature.as_deref()) {
+            (SignatureType::Unsigned, None) => {}
+            (SignatureType::Unsigned, Some(_)) => {
+                return Err(MoqSecureError::SigningMismatch);
+            }
+            (_, None) => return Err(MoqSecureError::MissingSigSlot),
+            (sig_type, Some(signature))
+                if signature.len() != sig_type.signature_len() =>
+            {
+                return Err(MoqSecureError::InvalidSignature);
+            }
+            (_, Some(_)) => {}
+        }
+
         let encrypted = is_encrypted(self.header.encryption_type);
         let mut result = Vec::with_capacity(
             FIXED_HEADER_LEN
@@ -288,7 +316,7 @@ impl Frame {
         if let Some(signature) = &self.signature {
             result.extend_from_slice(signature);
         }
-        result
+        Ok(result)
     }
 
     pub fn aad_bytes(&self) -> Vec<u8> {
@@ -516,12 +544,14 @@ pub fn encrypt_frame(
     };
 
     if n_signed != 0 && maybe_sign {
+        frame.header.sig_type =
+            broadcaster_private_key.signature_type().into();
+
         let digest = frame.digest_for_signature();
-        let (sig_type, signature) = sign_digest(broadcaster_private_key, &digest)?;
-        frame.header.sig_type = sig_type.into();
-        // The header is signed, so recalculate using the final sig_type.
-        let digest = frame.digest_for_signature();
-        let (_, signature) = sign_digest(broadcaster_private_key, &digest)?;
+        let (sig_type, signature) =
+            sign_digest(broadcaster_private_key, &digest)?;
+
+        debug_assert_eq!(u8::from(sig_type), frame.header.sig_type);
         frame.signature = Some(signature);
     }
 
