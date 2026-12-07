@@ -42,17 +42,15 @@ const ML_DSA_NAME: Partial<Record<SignatureType, string>> = {
   [SignatureType.ML_DSA_87]: "ML-DSA-87",
 };
 
-type SubtleCryptoWithSupports = SubtleCrypto & {
+type SubtleCryptoConstructorWithSupports = typeof SubtleCrypto & {
   supports?: (
     operation: string,
     algorithm: AlgorithmIdentifier,
   ) => boolean;
 };
 
-function subtleCrypto(): SubtleCryptoWithSupports {
-  const subtle = globalThis.crypto?.subtle as
-    | SubtleCryptoWithSupports
-    | undefined;
+function subtleCrypto(): SubtleCrypto {
+  const subtle = globalThis.crypto?.subtle;
 
   if (!subtle) {
     throw new Error("WebCrypto SubtleCrypto is unavailable");
@@ -65,17 +63,22 @@ function requireMlDsaSupport(
   operation: "importKey" | "sign" | "verify",
   algorithmName: string,
 ): void {
-  const subtle = subtleCrypto();
+  const Subtle = (
+    globalThis as typeof globalThis & {
+      SubtleCrypto?: SubtleCryptoConstructorWithSupports;
+    }
+  ).SubtleCrypto;
 
   if (
-    typeof subtle.supports !== "function" ||
-    !subtle.supports(operation, { name: algorithmName })
+    typeof Subtle?.supports !== "function" ||
+    !Subtle.supports(operation, { name: algorithmName })
   ) {
     throw new Error(
       `WebCrypto does not support ${algorithmName} ${operation}`,
     );
   }
 }
+
 
 function isSignatureType(value: number): value is SignatureType {
   return Number.isInteger(value) &&
