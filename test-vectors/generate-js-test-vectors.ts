@@ -11,6 +11,7 @@ import * as ed25519 from "@noble/ed25519";
 
 import {
   InMemoryKeyStore,
+  SignatureType,
   deriveNonce12,
   encryptFrame,
   type EncryptionType,
@@ -215,6 +216,7 @@ for (const testCase of cases) {
   const frame = await encryptFrame(
     keyStore,
     privateKey,
+    SignatureType.ED25519,
     testCase.keyId,
     testCase.ctr,
     testCase.nSigned,
