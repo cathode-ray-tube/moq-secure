@@ -48,14 +48,13 @@ fn test_dalek_signing_key() -> DalekSigningKey {
     DalekSigningKey::from_bytes(&[1u8; 32])
 }
 
-fn test_signing_key() -> SigningKey<'static> {
-    // The test key is leaked to give the wrapper the required lifetime.
-    SigningKey::Ed25519(Box::leak(Box::new(test_dalek_signing_key())))
+fn test_signing_key() -> SigningKey {
+    SigningKey::Ed25519(test_dalek_signing_key())
 }
 
-fn test_verifying_key() -> VerifyingKey<'static> {
+fn test_verifying_key() -> VerifyingKey {
     let verifying_key = DalekVerifyingKey::from(&test_dalek_signing_key());
-    VerifyingKey::Ed25519(Box::leak(Box::new(verifying_key)))
+    VerifyingKey::Ed25519(verifying_key)
 }
 
 fn valid_encrypted_frame(encryption_type: u8) -> Vec<u8> {
