@@ -2,7 +2,6 @@ use ed25519_dalek::{
     SigningKey as DalekSigningKey,
     VerifyingKey as DalekVerifyingKey,
 };
-use fips204::traits::Signer as _;
 use moq_secure::{
     decrypt_frame,
     encrypt_frame,
