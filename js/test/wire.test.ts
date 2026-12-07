@@ -9,9 +9,16 @@ import {
   decryptFrame,
   encryptFrame,
   type EncryptionType,
+  type SigningAlgorithm,
 } from "../src/wire.js";
 import { InMemoryKeyStore } from "../src/keys.js";
-import { MAGIC, VERSION } from "../src/constants.js";
+import {
+  MAGIC,
+  SIGNATURE_LENGTH,
+  SignatureType,
+  VERSION,
+  type SignatureType as SignatureTypeValue,
+} from "../src/constants.js";
 
 type FrameVector = {
   name: string;
@@ -42,27 +49,21 @@ const testVectors = vectors as TestVectors;
 
 const hex = (value: string): Uint8Array =>
   Uint8Array.from(
-    value.match(/../g)?.map((part) => parseInt(part, 16)) ?? [],
+    value.match(/../g)?.map((part) => Number.parseInt(part, 16)) ?? [],
   );
 
-function readU64BE(
-  value: Uint8Array,
-  offset: number,
-): bigint {
+function readU64BE(value: Uint8Array, offset: number): bigint {
   let result = 0n;
 
   for (let index = 0; index < 8; index++) {
-    result = (result << 8n) |
-      BigInt(value[offset + index]);
+    result = (result << 8n) | BigInt(value[offset + index]);
   }
 
   return result;
 }
 
 function vector(name: string): FrameVector {
-  const result = testVectors.frames.find(
-    (frame) => frame.name === name,
-  );
+  const result = testVectors.frames.find((frame) => frame.name === name);
 
   if (!result) {
     throw new Error(`Missing frame vector: ${name}`);
@@ -79,29 +80,22 @@ function headerFields(headerHex: string) {
     keyId: header[5],
     ctr: readU64BE(header, 6),
     nSigned: header[14],
-    sigFlag: header[15],
+    sigType: header[15],
     encryptionType: header[16],
   };
 }
 
 function storeWithKey(): InMemoryKeyStore {
   const store = new InMemoryKeyStore();
-
-  store.setKey(
-    7,
-    hex(testVectors.aeadKey),
-  );
-
+  store.setKey(7, hex(testVectors.aeadKey));
   return store;
 }
 
-async function publicKey(): Promise<Uint8Array> {
-  return ed25519.getPublicKeyAsync(
-    hex(testVectors.ed25519Seed),
-  );
+async function ed25519PublicKey(): Promise<Uint8Array> {
+  return ed25519.getPublicKeyAsync(hex(testVectors.ed25519Seed));
 }
 
-async function makeFrame(
+async function makeEd25519Frame(
   ctr: bigint,
   nSigned: number,
   signed: boolean,
@@ -110,6 +104,7 @@ async function makeFrame(
   return encryptFrame(
     storeWithKey(),
     hex(testVectors.ed25519Seed),
+    SignatureType.ED25519,
     7,
     ctr,
     nSigned,
@@ -120,31 +115,139 @@ async function makeFrame(
   );
 }
 
-async function decryptGeneratedFrame(
+async function decryptEd25519Frame(
   frame: Frame,
   lease: { remaining: number },
-) {
+): Promise<Uint8Array> {
   return decryptFrame(
     storeWithKey(),
-    frame.header.sigFlag === 1
-      ? await publicKey()
+    frame.header.sigType === SignatureType.ED25519
+      ? await ed25519PublicKey()
       : new Uint8Array(),
+    SignatureType.ED25519,
     lease,
     frame.serialize(),
   );
 }
 
-describe("WireHeader", () => {
-  it("encodes and parses the new 17-byte header", () => {
-    const header = new WireHeader(
-      MAGIC,
-      VERSION,
-      7,
-      42n,
-      3,
-      0,
-      1,
+type SubtleCryptoWithSupports = typeof SubtleCrypto & {
+  supports?: (
+    operation: string,
+    algorithm: AlgorithmIdentifier,
+  ) => boolean;
+};
+
+function mlDsaSupport(algorithmName: string): {
+  supported: boolean;
+  reason?: string;
+} {
+  const subtle = globalThis.crypto?.subtle;
+  const constructor = (
+    globalThis as typeof globalThis & {
+      SubtleCrypto?: SubtleCryptoWithSupports;
+    }
+  ).SubtleCrypto;
+
+  if (!subtle) {
+    return { supported: false, reason: "WebCrypto SubtleCrypto is unavailable" };
+  }
+
+  if (typeof constructor?.supports !== "function") {
+    return {
+      supported: false,
+      reason: "SubtleCrypto.supports() is unavailable",
+    };
+  }
+
+  const requiredOperations = [
+    "generateKey",
+    "exportKey",
+    "importKey",
+    "sign",
+    "verify",
+  ];
+
+  for (const operation of requiredOperations) {
+    try {
+      if (!constructor.supports(operation, { name: algorithmName })) {
+        return {
+          supported: false,
+          reason: `WebCrypto reports ${operation} unsupported`,
+        };
+      }
+    } catch {
+      return {
+        supported: false,
+        reason: `WebCrypto support check failed for ${operation}`,
+      };
+    }
+  }
+
+  return { supported: true };
+}
+
+async function makeMlDsaKeyPair(
+  algorithmName: string,
+): Promise<{ privateSeed: Uint8Array; publicKey: Uint8Array }> {
+  const pair = await globalThis.crypto.subtle.generateKey(
+    { name: algorithmName } as Algorithm,
+    true,
+    ["sign", "verify"],
+  );
+
+  const privateSeed = new Uint8Array(
+    await globalThis.crypto.subtle.exportKey(
+      "raw-seed" as KeyFormat,
+      pair.privateKey,
+    ),
+  );
+
+  const publicKey = new Uint8Array(
+    await globalThis.crypto.subtle.exportKey(
+      "raw-public" as KeyFormat,
+      pair.publicKey,
+    ),
+  );
+
+  expect(privateSeed).toHaveLength(32);
+  expect(publicKey.length).toBeGreaterThan(0);
+
+  return { privateSeed, publicKey };
+}
+
+const mlDsaCases: Array<{
+  signatureType: SignatureTypeValue;
+  algorithmName: string;
+}> = [
+  {
+    signatureType: SignatureType.ML_DSA_44,
+    algorithmName: "ML-DSA-44",
+  },
+  {
+    signatureType: SignatureType.ML_DSA_65,
+    algorithmName: "ML-DSA-65",
+  },
+  {
+    signatureType: SignatureType.ML_DSA_87,
+    algorithmName: "ML-DSA-87",
+  },
+];
+
+const supportedMlDsaCases = mlDsaCases.filter(({ algorithmName }) => {
+  const support = mlDsaSupport(algorithmName);
+
+  if (!support.supported) {
+    console.info(
+      `[wire.test] ML-DSA checks skipped for ${algorithmName}: ${support.reason}.`,
     );
+  }
+
+  return support.supported;
+});
+
+describe("WireHeader", () => {
+  it("encodes and parses the 17-byte header", () => {
+    const header = new WireHeader(MAGIC, VERSION, 7, 42n, 3, 0, 1);
 
     expect(header.encode()).toHaveLength(17);
 
@@ -161,21 +264,12 @@ describe("WireHeader", () => {
     expect(parsed.keyId).toBe(7);
     expect(parsed.ctr).toBe(42n);
     expect(parsed.nSigned).toBe(3);
-    expect(parsed.sigFlag).toBe(0);
+    expect(parsed.sigType).toBe(SignatureType.UNSIGNED);
     expect(parsed.encryptionType).toBe(1);
   });
 
   it("does not include pad_len in the header", () => {
-    const header = new WireHeader(
-      MAGIC,
-      VERSION,
-      7,
-      42n,
-      3,
-      0,
-      1,
-    );
-
+    const header = new WireHeader(MAGIC, VERSION, 7, 42n, 3, 0, 1);
     expect(header.encode()).toHaveLength(17);
   });
 
@@ -191,32 +285,36 @@ describe("WireHeader", () => {
     );
 
     expect(() => header.validate()).toThrowError(
-      expect.objectContaining({
-        code: "InvalidMagic",
-      }),
+      expect.objectContaining({ code: "InvalidMagic" }),
+    );
+  });
+
+  it("rejects unsupported version", () => {
+    const header = new WireHeader(MAGIC, VERSION + 1, 0, 0n, 0, 0, 0);
+
+    expect(() => header.validate()).toThrowError(
+      expect.objectContaining({ code: "UnsupportedVersion" }),
     );
   });
 
   it("rejects signing when nSigned is zero", () => {
-    const header = new WireHeader(
-      MAGIC,
-      VERSION,
-      0,
-      0n,
-      0,
-      1,
-      0,
-    );
+    const header = new WireHeader(MAGIC, VERSION, 0, 0n, 0, 1, 0);
 
     expect(() => header.validate()).toThrowError(
-      expect.objectContaining({
-        code: "SigningMismatch",
-      }),
+      expect.objectContaining({ code: "SigningMismatch" }),
+    );
+  });
+
+  it.each([-1, 256, 1.5])("rejects invalid keyId %s", (keyId) => {
+    const header = new WireHeader(MAGIC, VERSION, keyId, 0n, 0, 0, 0);
+
+    expect(() => header.validate()).toThrowError(
+      expect.objectContaining({ code: "InvalidKeyId" }),
     );
   });
 });
 
-describe("generated frame vectors", () => {
+describe("generated Ed25519 frame vectors", () => {
   it.each(testVectors.frames)(
     "$name has the expected serialized components",
     async (expected) => {
@@ -225,11 +323,12 @@ describe("generated frame vectors", () => {
       const frame = await encryptFrame(
         storeWithKey(),
         hex(testVectors.ed25519Seed),
+        SignatureType.ED25519,
         fields.keyId,
         fields.ctr,
         fields.nSigned,
-        fields.sigFlag === 1,
-        fields.encryptionType,
+        fields.sigType === SignatureType.ED25519,
+        fields.encryptionType as EncryptionType,
         expected.padLen,
         hex(expected.plaintext),
       );
@@ -241,9 +340,7 @@ describe("generated frame vectors", () => {
       if (expected.signature === null) {
         expect(frame.signature).toBeUndefined();
       } else {
-        expect(frame.signature).toEqual(
-          hex(expected.signature),
-        );
+        expect(frame.signature).toEqual(hex(expected.signature));
       }
 
       expect(frame.serialize()).toEqual(hex(expected.frame));
@@ -254,19 +351,15 @@ describe("generated frame vectors", () => {
     "$name decrypts to the expected plaintext and lease",
     async (expected) => {
       const fields = headerFields(expected.header);
-      const signed = fields.sigFlag === 1;
-
-      const lease = {
-        remaining: expected.initialLease,
-      };
+      const signed = fields.sigType === SignatureType.ED25519;
+      const lease = { remaining: expected.initialLease };
 
       const plaintext = await decryptFrame(
         fields.encryptionType !== 0
           ? storeWithKey()
           : new InMemoryKeyStore(),
-        signed
-          ? await publicKey()
-          : new Uint8Array(),
+        signed ? await ed25519PublicKey() : new Uint8Array(),
+        SignatureType.ED25519,
         lease,
         hex(expected.frame),
       );
@@ -280,13 +373,12 @@ describe("generated frame vectors", () => {
 
 describe("AES-256-GCM frames", () => {
   it("round-trips an unsigned encrypted frame", async () => {
-    const plaintext = new Uint8Array([
-      0x00, 0x01, 0x7f, 0x80, 0xff,
-    ]);
+    const plaintext = new Uint8Array([0x00, 0x01, 0x7f, 0x80, 0xff]);
 
     const frame = await encryptFrame(
       storeWithKey(),
       hex(testVectors.ed25519Seed),
+      SignatureType.ED25519,
       7,
       100n,
       0,
@@ -303,6 +395,7 @@ describe("AES-256-GCM frames", () => {
       decryptFrame(
         storeWithKey(),
         new Uint8Array(),
+        SignatureType.ED25519,
         { remaining: 0 },
         frame.serialize(),
       ),
@@ -315,6 +408,7 @@ describe("AES-256-GCM frames", () => {
     const frame = await encryptFrame(
       storeWithKey(),
       hex(testVectors.ed25519Seed),
+      SignatureType.ED25519,
       7,
       101n,
       1,
@@ -327,7 +421,8 @@ describe("AES-256-GCM frames", () => {
     await expect(
       decryptFrame(
         storeWithKey(),
-        await publicKey(),
+        await ed25519PublicKey(),
+        SignatureType.ED25519,
         { remaining: 0 },
         frame.serialize(),
       ),
@@ -338,6 +433,7 @@ describe("AES-256-GCM frames", () => {
     const frame = await encryptFrame(
       storeWithKey(),
       hex(testVectors.ed25519Seed),
+      SignatureType.ED25519,
       7,
       102n,
       0,
@@ -348,14 +444,13 @@ describe("AES-256-GCM frames", () => {
     );
 
     const serialized = frame.serialize();
-
-    // Change AES-256-GCM (2) to ChaCha20-Poly1305 (1).
     serialized[16] = 1;
 
     await expect(
       decryptFrame(
         storeWithKey(),
         new Uint8Array(),
+        SignatureType.ED25519,
         { remaining: 0 },
         serialized,
       ),
@@ -363,131 +458,196 @@ describe("AES-256-GCM frames", () => {
   });
 });
 
+describe("ML-DSA frame signing and verification", () => {
+  it.each(supportedMlDsaCases)(
+    "$algorithmName signs, verifies, and rejects a modified signature",
+    async ({ signatureType, algorithmName }) => {
+      const { privateSeed, publicKey } =
+        await makeMlDsaKeyPair(algorithmName);
+
+      const plaintext = new Uint8Array([0, 1, 2, 127, 128, 255]);
+      const frame = await encryptFrame(
+        storeWithKey(),
+        privateSeed,
+        signatureType as SigningAlgorithm,
+        7,
+        500n,
+        1,
+        true,
+        1,
+        2,
+        plaintext,
+      );
+
+      expect(frame.signature).toBeDefined();
+      expect(frame.signature).toHaveLength(
+        SIGNATURE_LENGTH[signatureType],
+      );
+
+      await expect(
+        decryptFrame(
+          storeWithKey(),
+          publicKey,
+          signatureType,
+          { remaining: 0 },
+          frame.serialize(),
+        ),
+      ).resolves.toEqual(plaintext);
+
+      const tampered = frame.serialize();
+      tampered[tampered.length - 1] ^= 1;
+
+      await expect(
+        decryptFrame(
+          storeWithKey(),
+          publicKey,
+          signatureType,
+          { remaining: 0 },
+          tampered,
+        ),
+      ).rejects.toThrowError(
+        expect.objectContaining({ code: "InvalidSignature" }),
+      );
+    },
+  );
+
+  it.each(supportedMlDsaCases)(
+    "$algorithmName rejects verification with a different public key",
+    async ({ signatureType, algorithmName }) => {
+      const signer = await makeMlDsaKeyPair(algorithmName);
+      const other = await makeMlDsaKeyPair(algorithmName);
+
+      const frame = await encryptFrame(
+        storeWithKey(),
+        signer.privateSeed,
+        signatureType as SigningAlgorithm,
+        7,
+        501n,
+        1,
+        true,
+        0,
+        0,
+        new Uint8Array([9, 8, 7]),
+      );
+
+      await expect(
+        decryptFrame(
+          new InMemoryKeyStore(),
+          other.publicKey,
+          signatureType,
+          { remaining: 0 },
+          frame.serialize(),
+        ),
+      ).rejects.toThrowError(
+        expect.objectContaining({ code: "InvalidSignature" }),
+      );
+    },
+  );
+});
+
 describe("signed-frame lease", () => {
   it("sets lease_remaining to nSigned - 1 after a signed frame", async () => {
-    const frame = await makeFrame(1n, 4, true);
+    const frame = await makeEd25519Frame(1n, 4, true);
     const lease = { remaining: 0 };
 
-    await decryptGeneratedFrame(frame, lease);
-
+    await decryptEd25519Frame(frame, lease);
     expect(lease.remaining).toBe(3);
   });
 
   it("sets lease_remaining to zero when nSigned is one", async () => {
-    const frame = await makeFrame(1n, 1, true);
+    const frame = await makeEd25519Frame(1n, 1, true);
     const lease = { remaining: 99 };
 
-    await decryptGeneratedFrame(frame, lease);
-
+    await decryptEd25519Frame(frame, lease);
     expect(lease.remaining).toBe(0);
   });
 
   it("accepts no unsigned frames when nSigned is one", async () => {
-    const signed = await makeFrame(1n, 1, true);
-    const unsigned = await makeFrame(2n, 1, false);
+    const signed = await makeEd25519Frame(1n, 1, true);
+    const unsigned = await makeEd25519Frame(2n, 1, false);
     const lease = { remaining: 0 };
 
-    await decryptGeneratedFrame(signed, lease);
+    await decryptEd25519Frame(signed, lease);
 
-    await expect(
-      decryptGeneratedFrame(unsigned, lease),
-    ).rejects.toThrow();
-
+    await expect(decryptEd25519Frame(unsigned, lease)).rejects.toThrow();
     expect(lease.remaining).toBe(0);
   });
 
   it("accepts exactly nSigned - 1 unsigned frames", async () => {
-    const signed = await makeFrame(1n, 3, true);
-    const unsigned1 = await makeFrame(2n, 3, false);
-    const unsigned2 = await makeFrame(3n, 3, false);
-    const unsigned3 = await makeFrame(4n, 3, false);
+    const signed = await makeEd25519Frame(1n, 3, true);
+    const unsigned1 = await makeEd25519Frame(2n, 3, false);
+    const unsigned2 = await makeEd25519Frame(3n, 3, false);
+    const unsigned3 = await makeEd25519Frame(4n, 3, false);
     const lease = { remaining: 0 };
 
-    await decryptGeneratedFrame(signed, lease);
+    await decryptEd25519Frame(signed, lease);
     expect(lease.remaining).toBe(2);
 
-    await decryptGeneratedFrame(unsigned1, lease);
+    await decryptEd25519Frame(unsigned1, lease);
     expect(lease.remaining).toBe(1);
 
-    await decryptGeneratedFrame(unsigned2, lease);
+    await decryptEd25519Frame(unsigned2, lease);
     expect(lease.remaining).toBe(0);
 
-    await expect(
-      decryptGeneratedFrame(unsigned3, lease),
-    ).rejects.toThrow();
-
+    await expect(decryptEd25519Frame(unsigned3, lease)).rejects.toThrow();
     expect(lease.remaining).toBe(0);
   });
 
   it("does not apply the lease when signing is disabled", async () => {
-    const unsigned1 = await makeFrame(1n, 0, false);
-    const unsigned2 = await makeFrame(2n, 0, false);
-    const unsigned3 = await makeFrame(3n, 0, false);
+    const unsigned1 = await makeEd25519Frame(1n, 0, false);
+    const unsigned2 = await makeEd25519Frame(2n, 0, false);
+    const unsigned3 = await makeEd25519Frame(3n, 0, false);
     const lease = { remaining: 7 };
 
-    await decryptGeneratedFrame(unsigned1, lease);
-    await decryptGeneratedFrame(unsigned2, lease);
-    await decryptGeneratedFrame(unsigned3, lease);
+    await decryptEd25519Frame(unsigned1, lease);
+    await decryptEd25519Frame(unsigned2, lease);
+    await decryptEd25519Frame(unsigned3, lease);
 
     expect(lease.remaining).toBe(7);
   });
 
   it("never makes lease_remaining negative", async () => {
-    const signed = await makeFrame(1n, 2, true);
-    const unsigned1 = await makeFrame(2n, 2, false);
-    const unsigned2 = await makeFrame(3n, 2, false);
+    const signed = await makeEd25519Frame(1n, 2, true);
+    const unsigned1 = await makeEd25519Frame(2n, 2, false);
+    const unsigned2 = await makeEd25519Frame(3n, 2, false);
     const lease = { remaining: 0 };
 
-    await decryptGeneratedFrame(signed, lease);
+    await decryptEd25519Frame(signed, lease);
     expect(lease.remaining).toBe(1);
 
-    await decryptGeneratedFrame(unsigned1, lease);
+    await decryptEd25519Frame(unsigned1, lease);
     expect(lease.remaining).toBe(0);
 
-    await expect(
-      decryptGeneratedFrame(unsigned2, lease),
-    ).rejects.toThrow();
-
+    await expect(decryptEd25519Frame(unsigned2, lease)).rejects.toThrow();
     expect(lease.remaining).toBe(0);
   });
 });
 
 describe("Frame errors", () => {
   it("rejects a frame shorter than the header", () => {
-    expect(() => Frame.parse(new Uint8Array(16)))
-      .toThrowError(
-        expect.objectContaining({
-          code: "TruncatedFrame",
-        }),
-      );
+    expect(() => Frame.parse(new Uint8Array(16))).toThrowError(
+      expect.objectContaining({ code: "TruncatedFrame" }),
+    );
   });
 
   it("rejects an unsupported version", () => {
-    const encoded = hex(
-      vector("encrypted_unsigned_empty").frame,
-    );
-
+    const encoded = hex(vector("encrypted_unsigned_empty").frame);
     encoded[4] = 99;
 
-    expect(() => Frame.parse(encoded))
-      .toThrowError(
-        expect.objectContaining({
-          code: "UnsupportedVersion",
-        }),
-      );
+    expect(() => Frame.parse(encoded)).toThrowError(
+      expect.objectContaining({ code: "UnsupportedVersion" }),
+    );
   });
 
   it("rejects tampered encrypted frame data", async () => {
-    const encoded = hex(
-      vector("encrypted_unsigned_binary").frame,
-    );
-
+    const encoded = hex(vector("encrypted_unsigned_binary").frame);
     encoded[encoded.length - 1] ^= 1;
 
     await expect(
       decryptFrame(
         storeWithKey(),
         new Uint8Array(),
+        SignatureType.ED25519,
         { remaining: 0 },
         encoded,
       ),
@@ -501,33 +661,26 @@ describe("Frame errors", () => {
       decryptFrame(
         new InMemoryKeyStore(),
         new Uint8Array(),
+        SignatureType.ED25519,
         { remaining: expected.initialLease },
         hex(expected.frame),
       ),
     ).rejects.toThrowError(
-      expect.objectContaining({
-        code: "InvalidKeyId",
-      }),
+      expect.objectContaining({ code: "InvalidKeyId" }),
     );
   });
 
   it("rejects a missing encrypted-frame tag", () => {
-    const encoded = hex(
-      vector("encrypted_unsigned_empty").frame,
-    );
+    const encoded = hex(vector("encrypted_unsigned_empty").frame);
 
-    expect(() => Frame.parse(
-      encoded.slice(0, encoded.length - 16),
-    )).toThrow();
+    expect(() => Frame.parse(encoded.slice(0, encoded.length - 16)))
+      .toThrow();
   });
 
   it("rejects a missing signed-frame signature", () => {
-    const encoded = hex(
-      vector("cleartext_signed").frame,
-    );
+    const encoded = hex(vector("cleartext_signed").frame);
 
-    expect(() => Frame.parse(
-      encoded.slice(0, encoded.length - 64),
-    )).toThrow();
+    expect(() => Frame.parse(encoded.slice(0, encoded.length - 64)))
+      .toThrow();
   });
 });
