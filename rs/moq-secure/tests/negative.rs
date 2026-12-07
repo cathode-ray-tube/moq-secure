@@ -270,10 +270,10 @@ fn rejects_invalid_signing_state_during_decryption() {
         &frame,
     );
 
-    assert!(matches!(
-        result,
-        Err(MoqSecureError::SigningMismatch)
-    ));
+   assert!(
+    matches!(result, Err(MoqSecureError::SigningMismatch)),
+    "expected SigningMismatch, got: {result:?}",
+);
 }
 
 #[test]
