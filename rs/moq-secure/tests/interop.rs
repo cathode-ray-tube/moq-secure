@@ -251,7 +251,7 @@ fn rust_consumes_js_frames() {
     let key_store = test_key_store(&vectors);
     let mut lease_remaining = 0u8;
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         assert_eq!(
             lease_remaining,
             vector.initial_lease,
@@ -332,7 +332,7 @@ fn every_vector_round_trips_through_rust() {
     let vectors = read_vectors();
     let key_store = test_key_store(&vectors);
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         let plaintext = hex_decode(&vector.plaintext);
         let original = Frame::parse(&hex_decode(&vector.frame))
             .expect("vector frame should parse");
@@ -398,7 +398,7 @@ fn aes256gcm_vectors_are_individually_usable() {
     let vectors = read_vectors();
     let key_store = test_key_store(&vectors);
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         let frame_bytes = hex_decode(&vector.frame);
         let frame = Frame::parse(&frame_bytes)
             .expect("vector frame should parse");
