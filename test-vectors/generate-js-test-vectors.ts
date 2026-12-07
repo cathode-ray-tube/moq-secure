@@ -16,6 +16,7 @@ import {
   encryptFrame,
   type EncryptionType,
   type Frame,
+  type SigningAlgorithm,
 } from "../js/src/index.js";
 
 // Configure SHA-512 for @noble/ed25519 using Node.js built-in crypto.
@@ -59,9 +60,7 @@ function frameRecord(
     header: hex(frame.header.encode()),
     payload: hex(frame.payload),
     tag: hex(frame.tag),
-    signature: frame.signature
-      ? hex(frame.signature)
-      : null,
+    signature: frame.signature ? hex(frame.signature) : null,
     initialLease,
     lease,
   };
@@ -73,6 +72,18 @@ const aeadKey = Uint8Array.from(
 
 const ed25519Seed = Uint8Array.from(
   Array.from({ length: 32 }, (_, index) => 31 - index),
+);
+
+// ML-DSA private keys are imported by the JS implementation as 32-byte
+// WebCrypto "raw-seed" keys. Fixed seeds make the vectors reproducible.
+const mlDsa44Seed = Uint8Array.from(
+  Array.from({ length: 32 }, (_, index) => 0x40 + index),
+);
+const mlDsa65Seed = Uint8Array.from(
+  Array.from({ length: 32 }, (_, index) => 0x60 + index),
+);
+const mlDsa87Seed = Uint8Array.from(
+  Array.from({ length: 32 }, (_, index) => 0x80 + index),
 );
 
 const privateKey = ed25519Seed;
@@ -102,6 +113,8 @@ type TestCase = {
   encryptionType: EncryptionType;
   padLen: number;
   plaintext: Uint8Array;
+  signingAlgorithm?: SigningAlgorithm;
+  signingKey?: Uint8Array;
 };
 
 const cases: TestCase[] = [
@@ -207,16 +220,58 @@ const cases: TestCase[] = [
     padLen: 0,
     plaintext: utf8("AES-GCM signed once"),
   },
+
+  // ML-DSA vectors. Each uses a distinct deterministic 32-byte raw seed.
+  {
+    name: "mldsa44_signed",
+    keyId: 7,
+    ctr: 20n,
+    nSigned: 1,
+    maybeSign: true,
+    signingAlgorithm: SignatureType.ML_DSA_44,
+    signingKey: mlDsa44Seed,
+    encryptionType: 2,
+    padLen: 0,
+    plaintext: utf8("ML-DSA-44 signed media"),
+  },
+  {
+    name: "mldsa65_signed",
+    keyId: 7,
+    ctr: 21n,
+    nSigned: 1,
+    maybeSign: true,
+    signingAlgorithm: SignatureType.ML_DSA_65,
+    signingKey: mlDsa65Seed,
+    encryptionType: 2,
+    padLen: 0,
+    plaintext: utf8("ML-DSA-65 signed media"),
+  },
+  {
+    name: "mldsa87_signed",
+    keyId: 7,
+    ctr: 22n,
+    nSigned: 1,
+    maybeSign: true,
+    signingAlgorithm: SignatureType.ML_DSA_87,
+    signingKey: mlDsa87Seed,
+    encryptionType: 2,
+    padLen: 0,
+    plaintext: utf8("ML-DSA-87 signed media"),
+  },
 ];
 
 const frames: ReturnType<typeof frameRecord>[] = [];
 let leaseRemaining = 0;
 
 for (const testCase of cases) {
+  const signingKey = testCase.signingKey ?? privateKey;
+  const signingAlgorithm =
+    testCase.signingAlgorithm ?? SignatureType.ED25519;
+
   const frame = await encryptFrame(
     keyStore,
-    privateKey,
-    SignatureType.ED25519,
+    signingKey,
+    signingAlgorithm,
     testCase.keyId,
     testCase.ctr,
     testCase.nSigned,
@@ -258,6 +313,9 @@ const output = {
   version: 2,
   aeadKey: hex(aeadKey),
   ed25519Seed: hex(ed25519Seed),
+  mlDsa44Seed: hex(mlDsa44Seed),
+  mlDsa65Seed: hex(mlDsa65Seed),
+  mlDsa87Seed: hex(mlDsa87Seed),
   nonceVectors,
   frames,
 };
