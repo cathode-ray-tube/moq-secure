@@ -82,6 +82,10 @@ fn frame_signature_type(frame: &Frame) -> u8 {
     frame.header.sig_type
 }
 
+fn is_mldsa_signature(sig_type: u8) -> bool {
+    matches!(sig_type, SIG_ML_DSA_44 | SIG_ML_DSA_65 | SIG_ML_DSA_87)
+}
+
 #[test]
 fn vector_file_has_expected_version_and_keys() {
     let vectors = read_vectors();
@@ -242,7 +246,15 @@ fn rust_consumes_js_frames() {
         let parsed = Frame::parse(&frame_bytes)
             .expect("generated vector should parse");
 
-        let key = verifying_key(frame_signature_type(&parsed), &vectors);
+        // Unsigned frames don't use the verification key. Pass a valid
+        // placeholder because decrypt_frame still requires a key argument.
+        let sig_type = frame_signature_type(&parsed);
+        let verification_sig_type = if sig_type == SIG_UNSIGNED {
+            SIG_ED25519
+        } else {
+            sig_type
+        };
+        let key = verifying_key(verification_sig_type, &vectors);
 
         let plaintext = decrypt_frame(
             &key_store,
@@ -280,11 +292,14 @@ fn rust_produces_the_same_frames_as_js() {
         let parsed = Frame::parse(&frame_bytes)
             .expect("JS frame should parse in Rust");
 
-        let key = signing_key(
-            frame_signature_type(&parsed),
-            &vectors,
-        )
-        .expect("test vector should contain a valid signing key");
+        let sig_type = frame_signature_type(&parsed);
+        let signing_sig_type = if sig_type == SIG_UNSIGNED {
+            SIG_ED25519
+        } else {
+            sig_type
+        };
+        let key = signing_key(signing_sig_type, &vectors)
+            .expect("test vector should contain a valid signing key");
 
         let generated = encrypt_frame(
             &key_store,
@@ -292,7 +307,7 @@ fn rust_produces_the_same_frames_as_js() {
             parsed.header.key_id,
             parsed.header.ctr,
             parsed.header.n_signed,
-            parsed.header.sig_type != SIG_UNSIGNED,
+            sig_type != SIG_UNSIGNED,
             parsed.header.encryption_type,
             vector.pad_len,
             &hex_decode(&vector.plaintext),
@@ -300,6 +315,14 @@ fn rust_produces_the_same_frames_as_js() {
         .unwrap_or_else(|error| {
             panic!("Rust encryption failed for {}: {error}", vector.name)
         });
+
+        if is_mldsa_signature(sig_type) {
+            // ML-DSA signing is randomized, so a regenerated signature—and
+            // any frame bytes dependent on it—need not match the JS vector.
+            // The JS-frame consumption and Rust round-trip tests check
+            // interoperability and correctness instead.
+            continue;
+        }
 
         assert_eq!(
             generated.serialize().expect("frame should serialize"),
@@ -394,14 +417,13 @@ fn aes256gcm_vectors_are_individually_usable() {
         }
 
         let sig_type = frame_signature_type(&frame);
-        let verification = verifying_key(
-            if sig_type == SIG_UNSIGNED {
-                SIG_ED25519
-            } else {
-                sig_type
-            },
-            &vectors,
-        );
+        let verification_sig_type = if sig_type == SIG_UNSIGNED {
+            SIG_ED25519
+        } else {
+            sig_type
+        };
+        let verification =
+            verifying_key(verification_sig_type, &vectors);
         let mut lease_remaining = vector.initial_lease;
 
         let plaintext = hex_decode(&vector.plaintext);
@@ -413,17 +435,19 @@ fn aes256gcm_vectors_are_individually_usable() {
         )
         .expect("AES-256-GCM vector should decrypt");
 
-        assert_eq!(decrypted, plaintext);
+        assert_eq!(
+            decrypted, plaintext,
+            "AES-256-GCM plaintext mismatch for {}",
+            vector.name,
+        );
 
-        let signing = signing_key(
-            if sig_type == SIG_UNSIGNED {
-                SIG_ED25519
-            } else {
-                sig_type
-            },
-            &vectors,
-        )
-        .expect("test signing key should import");
+        let signing_sig_type = if sig_type == SIG_UNSIGNED {
+            SIG_ED25519
+        } else {
+            sig_type
+        };
+        let signing = signing_key(signing_sig_type, &vectors)
+            .expect("test signing key should import");
 
         let regenerated = encrypt_frame(
             &key_store,
@@ -438,12 +462,14 @@ fn aes256gcm_vectors_are_individually_usable() {
         )
         .expect("AES-256-GCM vector should encrypt");
 
-        assert_eq!(
-            regenerated.serialize().expect("frame should serialize"),
-            frame_bytes,
-            "AES-256-GCM wire mismatch for {}",
-            vector.name,
-        );
+        if !is_mldsa_signature(sig_type) {
+            assert_eq!(
+                regenerated.serialize().expect("frame should serialize"),
+                frame_bytes,
+                "AES-256-GCM wire mismatch for {}",
+                vector.name,
+            );
+        }
     }
 }
 
