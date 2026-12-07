@@ -1,3 +1,5 @@
+![moq-secure-frame-layout](https://github.com/cathode-ray-tube/moq-secure/blob/main/assets/moq-secure-frame-layout-new.jpeg)
+
 # MoQ-Secure Wire Format
 
 This document specifies version 2 of the MoQ-Secure frame format. A MoQ-Secure frame is carried entirely inside the payload of a MoQ frame; the transport treats its bytes as opaque.
