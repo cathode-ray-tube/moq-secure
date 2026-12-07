@@ -255,7 +255,7 @@ for (const testCase of cases) {
 }
 
 const output = {
-  version: 1,
+  version: 2,
   aeadKey: hex(aeadKey),
   ed25519Seed: hex(ed25519Seed),
   nonceVectors,
