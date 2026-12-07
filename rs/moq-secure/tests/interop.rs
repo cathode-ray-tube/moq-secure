@@ -4,27 +4,14 @@ use common::{hex_decode, read_vectors};
 
 use fips204::traits::KeyGen;
 use moq_secure::{
-    decrypt_frame,
-    encrypt_frame,
-    Frame,
-    InMemoryKeyStore,
-    MoqSecureError,
-    SigningKey,
-    VerifyingKey,
-    ENCRYPTION_AES_256_GCM,
-    ENCRYPTION_CHACHA20_POLY1305,
-    ENCRYPTION_UNENCRYPTED,
-    SIG_ED25519,
-    SIG_ML_DSA_44,
-    SIG_ML_DSA_65,
-    SIG_ML_DSA_87,
-    SIG_UNSIGNED,
+    decrypt_frame, encrypt_frame, Frame, InMemoryKeyStore, MoqSecureError,
+    SigningKey, VerifyingKey, ENCRYPTION_AES_256_GCM,
+    ENCRYPTION_CHACHA20_POLY1305, ENCRYPTION_UNENCRYPTED, SIG_ED25519,
+    SIG_ML_DSA_44, SIG_ML_DSA_65, SIG_ML_DSA_87, SIG_UNSIGNED,
 };
 
 fn seed32(hex: &str) -> [u8; 32] {
-    hex_decode(hex)
-        .try_into()
-        .expect("32-byte seed")
+    hex_decode(hex).try_into().expect("32-byte seed")
 }
 
 fn test_key_store(vectors: &common::VectorFile) -> InMemoryKeyStore {
@@ -42,26 +29,18 @@ fn signing_key(
     vectors: &common::VectorFile,
 ) -> Result<SigningKey, MoqSecureError> {
     match sig_type {
-        SIG_ED25519 => {
-            SigningKey::import_ed25519_private_key(
-                &hex_decode(&vectors.ed25519_seed),
-            )
-        }
-        SIG_ML_DSA_44 => {
-            SigningKey::import_ml_dsa_44_private_key(
-                &hex_decode(&vectors.ml_dsa_44_seed),
-            )
-        }
-        SIG_ML_DSA_65 => {
-            SigningKey::import_ml_dsa_65_private_key(
-                &hex_decode(&vectors.ml_dsa_65_seed),
-            )
-        }
-        SIG_ML_DSA_87 => {
-            SigningKey::import_ml_dsa_87_private_key(
-                &hex_decode(&vectors.ml_dsa_87_seed),
-            )
-        }
+        SIG_ED25519 => SigningKey::import_ed25519_private_key(
+            &hex_decode(&vectors.ed25519_seed),
+        ),
+        SIG_ML_DSA_44 => SigningKey::import_ml_dsa_44_private_key(
+            &hex_decode(&vectors.ml_dsa_44_seed),
+        ),
+        SIG_ML_DSA_65 => SigningKey::import_ml_dsa_65_private_key(
+            &hex_decode(&vectors.ml_dsa_65_seed),
+        ),
+        SIG_ML_DSA_87 => SigningKey::import_ml_dsa_87_private_key(
+            &hex_decode(&vectors.ml_dsa_87_seed),
+        ),
         other => panic!("no signing key for signature type {other}"),
     }
 }
@@ -125,7 +104,7 @@ fn vector_file_contains_all_encryption_types() {
     let mut has_chacha = false;
     let mut has_aes = false;
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         let frame = Frame::parse(&hex_decode(&vector.frame))
             .expect("generated vector should parse");
 
@@ -151,7 +130,7 @@ fn vector_file_contains_all_signature_types() {
     let mut has_ml_dsa_65 = false;
     let mut has_ml_dsa_87 = false;
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         let frame = Frame::parse(&hex_decode(&vector.frame))
             .expect("generated vector should parse");
 
@@ -175,7 +154,7 @@ fn vector_file_contains_all_signature_types() {
 fn rust_nonce_vectors_match_js() {
     let vectors = read_vectors();
 
-    for vector in vectors.nonce_vectors {
+    for vector in &vectors.nonce_vectors {
         let ctr: u64 = vector.ctr.parse().expect("valid counter");
         let actual = moq_secure::derive_nonce12(vector.key_id, ctr);
 
@@ -193,7 +172,7 @@ fn rust_nonce_vectors_match_js() {
 fn rust_parses_every_js_frame() {
     let vectors = read_vectors();
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         let frame_bytes = hex_decode(&vector.frame);
         let frame = Frame::parse(&frame_bytes).unwrap_or_else(|error| {
             panic!("failed to parse {}: {error}", vector.name)
@@ -296,13 +275,16 @@ fn rust_produces_the_same_frames_as_js() {
     let vectors = read_vectors();
     let key_store = test_key_store(&vectors);
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         let frame_bytes = hex_decode(&vector.frame);
         let parsed = Frame::parse(&frame_bytes)
             .expect("JS frame should parse in Rust");
 
-       let key = signing_key(sig_type, &vectors)
-    .expect("test vector should contain a valid signing key");
+        let key = signing_key(
+            frame_signature_type(&parsed),
+            &vectors,
+        )
+        .expect("test vector should contain a valid signing key");
 
         let generated = encrypt_frame(
             &key_store,
@@ -376,7 +358,10 @@ fn every_vector_round_trips_through_rust() {
             &generated.serialize().expect("frame should serialize"),
         )
         .unwrap_or_else(|error| {
-            panic!("round-trip decryption failed for {}: {error}", vector.name)
+            panic!(
+                "round-trip decryption failed for {}: {error}",
+                vector.name
+            )
         });
 
         assert_eq!(
@@ -466,7 +451,7 @@ fn aes256gcm_vectors_are_individually_usable() {
 fn vector_headers_have_fixed_wire_length() {
     let vectors = read_vectors();
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         assert_eq!(
             hex_decode(&vector.header).len(),
             17,
@@ -480,7 +465,7 @@ fn vector_headers_have_fixed_wire_length() {
 fn vector_tags_have_expected_length_for_encrypted_frames() {
     let vectors = read_vectors();
 
-    for vector in vectors.frames {
+    for vector in &vectors.frames {
         let frame = Frame::parse(&hex_decode(&vector.frame))
             .expect("vector frame should parse");
 
