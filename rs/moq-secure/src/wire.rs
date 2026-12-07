@@ -1,16 +1,16 @@
-use crate::crypto::{
-    aead_decrypt, aead_encrypt, sha256_digest, AEAD_TAG_LEN,
-};
+use crate::crypto::{aead_decrypt, aead_encrypt, sha256_digest, AEAD_TAG_LEN};
 use crate::error::MoqSecureError;
 use crate::key_store::KeyStore;
+
 use ed25519_dalek::{
     Signer as Ed25519Signer, Verifier as Ed25519Verifier,
 };
-use fips204::traits::{Signer as MlDsaSigner, Verifier as MlDsaVerifier};
+use fips204::traits::{
+    KeyGen, SerDes, Signer as MlDsaSigner, Verifier as MlDsaVerifier,
+};
 
 pub const MAGIC: [u8; 4] = *b"MOQS";
 pub const VERSION: u8 = 2;
-
 pub const PAD_LEN_FIELD_LEN: usize = 4;
 
 pub const SIG_UNSIGNED: u8 = 0;
@@ -23,9 +23,13 @@ pub const ENCRYPTION_UNENCRYPTED: u8 = 0;
 pub const ENCRYPTION_CHACHA20_POLY1305: u8 = 1;
 pub const ENCRYPTION_AES_256_GCM: u8 = 2;
 
-// magic(4) | version(1) | key_id(1) | ctr(8) |
-// n_signed(1) | sig_type(1) | encryption_type(1)
 pub const FIXED_HEADER_LEN: usize = 4 + 1 + 1 + 8 + 1 + 1 + 1;
+
+const ED25519_SEED_LEN: usize = 32;
+const ML_DSA_SEED_LEN: usize = 32;
+const ML_DSA_44_PUBLIC_KEY_LEN: usize = 1312;
+const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
+const ML_DSA_87_PUBLIC_KEY_LEN: usize = 2592;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -70,14 +74,55 @@ impl From<SignatureType> for u8 {
     }
 }
 
-pub enum SigningKey<'a> {
-    Ed25519(&'a ed25519_dalek::SigningKey),
-    MlDsa44(&'a fips204::ml_dsa_44::PrivateKey),
-    MlDsa65(&'a fips204::ml_dsa_65::PrivateKey),
-    MlDsa87(&'a fips204::ml_dsa_87::PrivateKey),
+/// An owned signing key. Algorithm choice is explicit at import time.
+pub enum SigningKey {
+    Ed25519(ed25519_dalek::SigningKey),
+    MlDsa44(fips204::ml_dsa_44::PrivateKey),
+    MlDsa65(fips204::ml_dsa_65::PrivateKey),
+    MlDsa87(fips204::ml_dsa_87::PrivateKey),
 }
 
-impl SigningKey<'_> {
+impl SigningKey {
+    pub fn import_ed25519_private_key(
+        seed: &[u8],
+    ) -> Result<Self, MoqSecureError> {
+        let seed: &[u8; ED25519_SEED_LEN] = seed
+            .try_into()
+            .map_err(|_| MoqSecureError::InvalidKeyLength {
+                expected: ED25519_SEED_LEN,
+                actual: seed.len(),
+            })?;
+
+        Ok(Self::Ed25519(ed25519_dalek::SigningKey::from_bytes(seed)))
+    }
+
+    pub fn import_ml_dsa_44_private_key(
+        seed: &[u8],
+    ) -> Result<Self, MoqSecureError> {
+        let seed = seed32(seed)?;
+        let (_, private_key) =
+            fips204::ml_dsa_44::KG::keygen_from_seed(&seed);
+        Ok(Self::MlDsa44(private_key))
+    }
+
+    pub fn import_ml_dsa_65_private_key(
+        seed: &[u8],
+    ) -> Result<Self, MoqSecureError> {
+        let seed = seed32(seed)?;
+        let (_, private_key) =
+            fips204::ml_dsa_65::KG::keygen_from_seed(&seed);
+        Ok(Self::MlDsa65(private_key))
+    }
+
+    pub fn import_ml_dsa_87_private_key(
+        seed: &[u8],
+    ) -> Result<Self, MoqSecureError> {
+        let seed = seed32(seed)?;
+        let (_, private_key) =
+            fips204::ml_dsa_87::KG::keygen_from_seed(&seed);
+        Ok(Self::MlDsa87(private_key))
+    }
+
     fn signature_type(&self) -> SignatureType {
         match self {
             Self::Ed25519(_) => SignatureType::Ed25519,
@@ -88,11 +133,75 @@ impl SigningKey<'_> {
     }
 }
 
-pub enum VerifyingKey<'a> {
-    Ed25519(&'a ed25519_dalek::VerifyingKey),
-    MlDsa44(&'a fips204::ml_dsa_44::PublicKey),
-    MlDsa65(&'a fips204::ml_dsa_65::PublicKey),
-    MlDsa87(&'a fips204::ml_dsa_87::PublicKey),
+/// An owned verification key. Algorithm choice is explicit at import time.
+pub enum VerifyingKey {
+    Ed25519(ed25519_dalek::VerifyingKey),
+    MlDsa44(fips204::ml_dsa_44::PublicKey),
+    MlDsa65(fips204::ml_dsa_65::PublicKey),
+    MlDsa87(fips204::ml_dsa_87::PublicKey),
+}
+
+impl VerifyingKey {
+    pub fn import_ed25519_public_key(
+        bytes: &[u8],
+    ) -> Result<Self, MoqSecureError> {
+        let bytes: &[u8; 32] = bytes
+            .try_into()
+            .map_err(|_| MoqSecureError::InvalidKeyLength {
+                expected: 32,
+                actual: bytes.len(),
+            })?;
+
+        let key = ed25519_dalek::VerifyingKey::from_bytes(bytes)
+            .map_err(|_| MoqSecureError::InvalidKey)?;
+        Ok(Self::Ed25519(key))
+    }
+
+    pub fn import_ml_dsa_44_public_key(
+        bytes: &[u8],
+    ) -> Result<Self, MoqSecureError> {
+        check_key_len(bytes, ML_DSA_44_PUBLIC_KEY_LEN)?;
+        let key = fips204::ml_dsa_44::PublicKey::try_from_bytes(bytes)
+            .map_err(|_| MoqSecureError::InvalidKey)?;
+        Ok(Self::MlDsa44(key))
+    }
+
+    pub fn import_ml_dsa_65_public_key(
+        bytes: &[u8],
+    ) -> Result<Self, MoqSecureError> {
+        check_key_len(bytes, ML_DSA_65_PUBLIC_KEY_LEN)?;
+        let key = fips204::ml_dsa_65::PublicKey::try_from_bytes(bytes)
+            .map_err(|_| MoqSecureError::InvalidKey)?;
+        Ok(Self::MlDsa65(key))
+    }
+
+    pub fn import_ml_dsa_87_public_key(
+        bytes: &[u8],
+    ) -> Result<Self, MoqSecureError> {
+        check_key_len(bytes, ML_DSA_87_PUBLIC_KEY_LEN)?;
+        let key = fips204::ml_dsa_87::PublicKey::try_from_bytes(bytes)
+            .map_err(|_| MoqSecureError::InvalidKey)?;
+        Ok(Self::MlDsa87(key))
+    }
+}
+
+fn seed32(seed: &[u8]) -> Result<[u8; ML_DSA_SEED_LEN], MoqSecureError> {
+    seed.try_into()
+        .map_err(|_| MoqSecureError::InvalidKeyLength {
+            expected: ML_DSA_SEED_LEN,
+            actual: seed.len(),
+        })
+}
+
+fn check_key_len(bytes: &[u8], expected: usize) -> Result<(), MoqSecureError> {
+    if bytes.len() == expected {
+        Ok(())
+    } else {
+        Err(MoqSecureError::InvalidKeyLength {
+            expected,
+            actual: bytes.len(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,8 +350,7 @@ impl Frame {
         }
 
         let body_len = body_and_signature.len() - signature_len;
-        let (body, signature_bytes) =
-            body_and_signature.split_at(body_len);
+        let (body, signature_bytes) = body_and_signature.split_at(body_len);
 
         let signature = if signature_len == 0 {
             None
@@ -343,7 +451,7 @@ impl Frame {
     pub fn decode_plaintext_with_key_store(
         &self,
         key_store: &dyn KeyStore,
-        broadcaster_public_key: &VerifyingKey<'_>,
+        broadcaster_public_key: &VerifyingKey,
         lease_remaining: &mut u8,
     ) -> Result<Vec<u8>, MoqSecureError> {
         let signing_enabled = self.header.n_signed > 0;
@@ -411,7 +519,7 @@ impl Frame {
 }
 
 fn sign_digest(
-    key: &SigningKey<'_>,
+    key: &SigningKey,
     digest: &[u8; 32],
 ) -> Result<(SignatureType, Vec<u8>), MoqSecureError> {
     let result = match key {
@@ -442,7 +550,7 @@ fn sign_digest(
 }
 
 fn verify_digest(
-    key: &VerifyingKey<'_>,
+    key: &VerifyingKey,
     sig_type: SignatureType,
     digest: &[u8; 32],
     signature: &[u8],
@@ -485,7 +593,7 @@ fn verify_digest(
 
 pub fn encrypt_frame(
     key_store: &dyn KeyStore,
-    broadcaster_private_key: &SigningKey<'_>,
+    broadcaster_private_key: &SigningKey,
     key_id: u8,
     ctr: u64,
     n_signed: u8,
@@ -566,10 +674,9 @@ pub fn encrypt_frame(
     Ok(frame)
 }
 
-
 pub fn decrypt_frame(
     key_store: &dyn KeyStore,
-    broadcaster_public_key: &VerifyingKey<'_>,
+    broadcaster_public_key: &VerifyingKey,
     lease_remaining: &mut u8,
     frame_bytes: &[u8],
 ) -> Result<Vec<u8>, MoqSecureError> {
