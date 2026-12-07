@@ -301,7 +301,8 @@ fn rust_produces_the_same_frames_as_js() {
         let parsed = Frame::parse(&frame_bytes)
             .expect("JS frame should parse in Rust");
 
-        let key = signing_key(frame_signature_type(&parsed), &vectors);
+       let key = signing_key(sig_type, &vectors)
+    .expect("test vector should contain a valid signing key");
 
         let generated = encrypt_frame(
             &key_store,
