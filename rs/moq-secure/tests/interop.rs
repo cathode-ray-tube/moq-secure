@@ -10,7 +10,6 @@ use moq_secure::{
     InMemoryKeyStore,
     MoqSecureError,
     SigningKey,
-    SignatureType,
     VerifyingKey,
     ENCRYPTION_AES_256_GCM,
     ENCRYPTION_CHACHA20_POLY1305,
