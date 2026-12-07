@@ -297,6 +297,18 @@ export class WireHeader {
   }
 
   validate(): void {
+    if (
+  !Number.isInteger(this.keyId) ||
+  this.keyId < 0 ||
+  this.keyId > 0xff
+) {
+  throw new MoqSecureError(
+    "InvalidKeyId",
+    `keyId must be an unsigned byte, got ${this.keyId}`,
+    this.keyId,
+  );
+}
+    
     if (!equalBytes(this.magic, MAGIC)) {
       throw MoqSecureError.invalidMagic();
     }
