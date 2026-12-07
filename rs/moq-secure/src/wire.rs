@@ -157,10 +157,16 @@ impl VerifyingKey {
         Ok(Self::Ed25519(key))
     }
 
-    pub fn import_ml_dsa_44_public_key(
+       pub fn import_ml_dsa_44_public_key(
         bytes: &[u8],
     ) -> Result<Self, MoqSecureError> {
-        check_key_len(bytes, ML_DSA_44_PUBLIC_KEY_LEN)?;
+        let bytes: [u8; ML_DSA_44_PUBLIC_KEY_LEN] = bytes
+            .try_into()
+            .map_err(|_| MoqSecureError::InvalidKeyLength {
+                expected: ML_DSA_44_PUBLIC_KEY_LEN,
+                actual: bytes.len(),
+            })?;
+
         let key = fips204::ml_dsa_44::PublicKey::try_from_bytes(bytes)
             .map_err(|_| MoqSecureError::InvalidKey)?;
         Ok(Self::MlDsa44(key))
@@ -169,7 +175,13 @@ impl VerifyingKey {
     pub fn import_ml_dsa_65_public_key(
         bytes: &[u8],
     ) -> Result<Self, MoqSecureError> {
-        check_key_len(bytes, ML_DSA_65_PUBLIC_KEY_LEN)?;
+        let bytes: [u8; ML_DSA_65_PUBLIC_KEY_LEN] = bytes
+            .try_into()
+            .map_err(|_| MoqSecureError::InvalidKeyLength {
+                expected: ML_DSA_65_PUBLIC_KEY_LEN,
+                actual: bytes.len(),
+            })?;
+
         let key = fips204::ml_dsa_65::PublicKey::try_from_bytes(bytes)
             .map_err(|_| MoqSecureError::InvalidKey)?;
         Ok(Self::MlDsa65(key))
@@ -178,11 +190,18 @@ impl VerifyingKey {
     pub fn import_ml_dsa_87_public_key(
         bytes: &[u8],
     ) -> Result<Self, MoqSecureError> {
-        check_key_len(bytes, ML_DSA_87_PUBLIC_KEY_LEN)?;
+        let bytes: [u8; ML_DSA_87_PUBLIC_KEY_LEN] = bytes
+            .try_into()
+            .map_err(|_| MoqSecureError::InvalidKeyLength {
+                expected: ML_DSA_87_PUBLIC_KEY_LEN,
+                actual: bytes.len(),
+            })?;
+
         let key = fips204::ml_dsa_87::PublicKey::try_from_bytes(bytes)
             .map_err(|_| MoqSecureError::InvalidKey)?;
         Ok(Self::MlDsa87(key))
     }
+
 }
 
 fn seed32(seed: &[u8]) -> Result<[u8; ML_DSA_SEED_LEN], MoqSecureError> {
@@ -191,17 +210,6 @@ fn seed32(seed: &[u8]) -> Result<[u8; ML_DSA_SEED_LEN], MoqSecureError> {
             expected: ML_DSA_SEED_LEN,
             actual: seed.len(),
         })
-}
-
-fn check_key_len(bytes: &[u8], expected: usize) -> Result<(), MoqSecureError> {
-    if bytes.len() == expected {
-        Ok(())
-    } else {
-        Err(MoqSecureError::InvalidKeyLength {
-            expected,
-            actual: bytes.len(),
-        })
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
