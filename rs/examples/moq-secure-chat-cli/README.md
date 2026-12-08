@@ -4,7 +4,7 @@ This command-line application demonstrates end-to-end encryption and Ed25519 sig
 
 A publisher creates a broadcast and sends encrypted, signed messages. A subscriber consumes the broadcast, verifies the signatures, decrypts the messages, and prints them to the terminal.
 
-**Uses version 1 of MoQ-Secure, which does not include ML-DSA signing**
+**Uses Version 1 of MoQ-Secure, which does not include ML-DSA signing**
 
 ## Prerequisites
 
