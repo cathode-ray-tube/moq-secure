@@ -19,19 +19,14 @@ import {
   type SigningAlgorithm,
 } from "../js/src/index.js";
 
-// Configure SHA-512 for @noble/ed25519 using Node.js built-in crypto.
 ed25519.hashes.sha512 = (...messages: Uint8Array[]) => {
   const hash = createHash("sha512");
-
-  for (const message of messages) {
-    hash.update(message);
-  }
-
+  for (const message of messages) hash.update(message);
   return new Uint8Array(hash.digest());
 };
 
-function hex(bytes: Uint8Array): string {
-  return Array.from(bytes)
+function hex(value: Uint8Array): string {
+  return Array.from(value)
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }
@@ -74,8 +69,6 @@ const ed25519Seed = Uint8Array.from(
   Array.from({ length: 32 }, (_, index) => 31 - index),
 );
 
-// ML-DSA private keys are imported by the JS implementation as 32-byte
-// WebCrypto "raw-seed" keys. Fixed seeds make the vectors reproducible.
 const mlDsa44Seed = Uint8Array.from(
   Array.from({ length: 32 }, (_, index) => 0x40 + index),
 );
@@ -86,7 +79,54 @@ const mlDsa87Seed = Uint8Array.from(
   Array.from({ length: 32 }, (_, index) => 0x80 + index),
 );
 
-const privateKey = ed25519Seed;
+async function deriveMlDsaPublicKey(
+  algorithmName: string,
+  seed: Uint8Array,
+): Promise<Uint8Array> {
+  const privateKey = await crypto.subtle.importKey(
+    "raw-seed" as KeyFormat,
+    seed,
+    { name: algorithmName },
+    false,
+    ["sign"],
+  );
+
+  const subtleWithGetPublicKey = crypto.subtle as SubtleCrypto & {
+    getPublicKey?: (
+      key: CryptoKey,
+      keyUsages: KeyUsage[],
+    ) => Promise<CryptoKey>;
+  };
+
+  if (typeof subtleWithGetPublicKey.getPublicKey !== "function") {
+    throw new Error("SubtleCrypto.getPublicKey() is required");
+  }
+
+  const publicKey = await subtleWithGetPublicKey.getPublicKey(
+    privateKey,
+    ["verify"],
+  );
+
+  return new Uint8Array(
+    await crypto.subtle.exportKey(
+      "raw-public" as KeyFormat,
+      publicKey,
+    ),
+  );
+}
+
+const mlDsa44PublicKey = await deriveMlDsaPublicKey(
+  "ML-DSA-44",
+  mlDsa44Seed,
+);
+const mlDsa65PublicKey = await deriveMlDsaPublicKey(
+  "ML-DSA-65",
+  mlDsa65Seed,
+);
+const mlDsa87PublicKey = await deriveMlDsaPublicKey(
+  "ML-DSA-87",
+  mlDsa87Seed,
+);
 
 const keyStore = new InMemoryKeyStore();
 keyStore.setKey(7, aeadKey);
@@ -178,8 +218,6 @@ const cases: TestCase[] = [
     padLen: 0,
     plaintext: utf8("signed once"),
   },
-
-  // AES-256-GCM vectors.
   {
     name: "aes256gcm_unsigned_empty",
     keyId: 7,
@@ -220,8 +258,6 @@ const cases: TestCase[] = [
     padLen: 0,
     plaintext: utf8("AES-GCM signed once"),
   },
-
-  // ML-DSA vectors. Each uses a distinct deterministic 32-byte raw seed.
   {
     name: "mldsa44_signed",
     keyId: 7,
@@ -264,7 +300,7 @@ const frames: ReturnType<typeof frameRecord>[] = [];
 let leaseRemaining = 0;
 
 for (const testCase of cases) {
-  const signingKey = testCase.signingKey ?? privateKey;
+  const signingKey = testCase.signingKey ?? ed25519Seed;
   const signingAlgorithm =
     testCase.signingAlgorithm ?? SignatureType.ED25519;
 
@@ -292,7 +328,6 @@ for (const testCase of cases) {
           `unsigned frame has no remaining lease: ${testCase.name}`,
         );
       }
-
       leaseRemaining -= 1;
     }
   }
@@ -316,6 +351,9 @@ const output = {
   mlDsa44Seed: hex(mlDsa44Seed),
   mlDsa65Seed: hex(mlDsa65Seed),
   mlDsa87Seed: hex(mlDsa87Seed),
+  mlDsa44PublicKey: hex(mlDsa44PublicKey),
+  mlDsa65PublicKey: hex(mlDsa65PublicKey),
+  mlDsa87PublicKey: hex(mlDsa87PublicKey),
   nonceVectors,
   frames,
 };
@@ -328,17 +366,9 @@ const outputPath = join(
 const rustOutputDirectory = fileURLToPath(
   new URL("../rs/moq-secure/test-vectors/", import.meta.url),
 );
+const rustOutputPath = join(rustOutputDirectory, "frames.json");
 
-const rustOutputPath = join(
-  rustOutputDirectory,
-  "frames.json",
-);
-
-await writeFile(
-  outputPath,
-  `${JSON.stringify(output, null, 2)}\n`,
-);
-
+await writeFile(outputPath, `${JSON.stringify(output, null, 2)}\n`);
 await mkdir(rustOutputDirectory, { recursive: true });
 await copyFile(outputPath, rustOutputPath);
 
