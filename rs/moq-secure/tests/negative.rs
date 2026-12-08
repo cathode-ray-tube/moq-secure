@@ -1,3 +1,7 @@
+mod common;
+
+use common::{hex_decode, read_vectors};
+
 use ed25519_dalek::{
     SigningKey as DalekSigningKey,
     VerifyingKey as DalekVerifyingKey,
