@@ -71,6 +71,13 @@ fn header_with_signature(sig_type: u8) -> Vec<u8> {
     frame
 }
 
+fn header_with_signature_and_n_signed_zero(sig_type: u8) -> Vec<u8> {
+    let mut frame = valid_header();
+    frame[14] = 0;
+    frame[15] = sig_type;
+    frame
+}
+
 #[test]
 fn rejects_short_header() {
     let result = Frame::parse(&vec![0u8; HEADER_LEN - 1]);
@@ -273,6 +280,39 @@ fn rejects_invalid_signature_during_decryption() {
     assert!(
         matches!(result, Err(MoqSecureError::InvalidSignature)),
         "expected InvalidSignature, got: {result:?}",
+    );
+}
+
+#[test]
+fn rejects_invalid_signing_state_during_decryption() {
+    let vectors = read_vectors();
+    let vector = vectors
+        .frames
+        .iter()
+        .find(|frame| frame.name == "encrypted_signed")
+        .expect("encrypted_signed vector");
+
+    let signature = hex_decode(
+        vector.signature.as_deref().expect("signed vector has signature"),
+    );
+
+    let mut frame = header_with_signature_and_n_signed_zero(SIG_ED25519);
+    frame.extend_from_slice(&signature);
+
+    let key_store = test_key_store();
+    let verifying_key = test_verifying_key();
+    let mut lease_remaining = 0;
+
+    let result = decrypt_frame(
+        &key_store,
+        &verifying_key,
+        &mut lease_remaining,
+        &frame,
+    );
+
+    assert!(
+        matches!(result, Err(MoqSecureError::SigningMismatch)),
+        "expected SigningMismatch, got: {result:?}",
     );
 }
 
