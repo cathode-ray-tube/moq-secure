@@ -30,11 +30,16 @@ MoQ-Secure is designed to provide:
 
 Publishers are able to use **any** public MoQ CDN, with the hosting provider unable to see the content. Consumers can verify the publisher of the content, wherever they receive it from.
 
-## Using the library directly vs. using an app integration
+## Choose how to use MoQ-Secure
 
-The example below demonstrates how to use `moq-secure` directly in your own Rust application. This is useful when you already have data to protect—such as text or a stream of bytes—or when your application manages its own audio/video encoder and decoder. Your code creates and processes MoQ-Secure frames, then passes them to the rest of your transport and media pipeline.
+MoQ-Secure has implementations in **Rust and JavaScript**. Use the library directly when you want to integrate encryption and signing into your own application—for example, to protect text or byte streams, or to connect your own audio/video encoders and decoders to the frame API.
 
-If you want to publish or play camera or screen-share media without manually wiring up the media pipeline, use an application that integrates `moq-secure`. Broadcaster and player integrations provide that functionality through the app, so you don’t need to configure the encoders, decoders, camera, or screen capture yourself.
+If you want to publish or watch media in a browser without building that pipeline yourself, use the browser apps built on the JavaScript implementation:
+
+- [`@cathode-ray-tube/moq-secure-publish`](https://www.npmjs.com/package/@cathode-ray-tube/moq-secure-publish) — browser broadcaster for publishing media such as a camera or screen share.
+- [`@cathode-ray-tube/moq-secure-watch`](https://www.npmjs.com/package/@cathode-ray-tube/moq-secure-watch) — browser player for watching a broadcast.
+
+The Rust example below is for **manual, library-level use**. It demonstrates a frame round trip; it does not set up a browser, capture a camera or screen, or provide a media encoder or decoder. For an end-to-end browser broadcast, follow the publish and watch package instructions instead.
 
 ## Standalone Rust example
 
