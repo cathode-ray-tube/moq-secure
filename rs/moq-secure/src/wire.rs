@@ -456,74 +456,75 @@ impl Frame {
         sha256_digest(&data)
     }
 
-    pub fn decode_plaintext_with_key_store(
-        &self,
-        key_store: &dyn KeyStore,
-        broadcaster_public_key: &VerifyingKey,
-        lease_remaining: &mut u8,
-    ) -> Result<Vec<u8>, MoqSecureError> {
-        let signing_enabled = self.header.n_signed > 0;
-        let sig_type = SignatureType::try_from(self.header.sig_type)?;
+   pub fn decode_plaintext_with_key_store(
+    &self,
+    key_store: &dyn KeyStore,
+    broadcaster_public_key: &VerifyingKey,
+    lease_remaining: &mut u8,
+) -> Result<Vec<u8>, MoqSecureError> {
+    let signing_enabled = self.header.n_signed > 0;
+    let sig_type = SignatureType::try_from(self.header.sig_type)?;
 
-        let next_lease_remaining = if !signing_enabled {
-            if sig_type != SignatureType::Unsigned || self.signature.is_some() {
-                return Err(MoqSecureError::SigningMismatch);
-            }
-            None
-        } else if sig_type != SignatureType::Unsigned {
-            let signature = self
-                .signature
-                .as_deref()
-                .ok_or(MoqSecureError::MissingSigSlot)?;
-            let digest = self.digest_for_signature();
-            verify_digest(broadcaster_public_key, sig_type, &digest, signature)?;
-            Some(self.header.n_signed.saturating_sub(1))
-        } else {
-            if self.signature.is_some() || *lease_remaining == 0 {
-                return Err(MoqSecureError::InvalidSignature);
-            }
-            Some(lease_remaining.saturating_sub(1))
-        };
-
-        let padded_plaintext = if is_encrypted(self.header.encryption_type) {
-            let key = key_store
-                .aead_key(self.header.key_id)
-                .ok_or(MoqSecureError::InvalidKeyId(self.header.key_id))?;
-
-            aead_decrypt(
-                self.header.encryption_type,
-                key,
-                self.header.key_id,
-                self.header.ctr,
-                &self.aad_bytes(),
-                &self.payload,
-                &self.tag,
-            )?
-        } else {
-            self.payload.clone()
-        };
-
-        if padded_plaintext.len() < PAD_LEN_FIELD_LEN {
-            return Err(MoqSecureError::InvalidPadLength);
+    let next_lease_remaining = if !signing_enabled {
+        if sig_type != SignatureType::Unsigned || self.signature.is_some() {
+            return Err(MoqSecureError::SigningMismatch);
         }
-
-        let mut pad_len_bytes = [0u8; PAD_LEN_FIELD_LEN];
-        pad_len_bytes.copy_from_slice(&padded_plaintext[..PAD_LEN_FIELD_LEN]);
-        let pad_len = u32::from_be_bytes(pad_len_bytes) as usize;
-
-        let content_start = PAD_LEN_FIELD_LEN
-            .checked_add(pad_len)
-            .ok_or(MoqSecureError::InvalidPadLength)?;
-        if content_start > padded_plaintext.len() {
-            return Err(MoqSecureError::InvalidPadLength);
+        None
+    } else if sig_type != SignatureType::Unsigned {
+        let signature = self
+            .signature
+            .as_deref()
+            .ok_or(MoqSecureError::MissingSigSlot)?;
+        let digest = self.digest_for_signature();
+        verify_digest(broadcaster_public_key, sig_type, &digest, signature)?;
+        Some(self.header.n_signed.saturating_sub(1))
+    } else {
+        if self.signature.is_some() || *lease_remaining == 0 {
+            return Err(MoqSecureError::SigningMismatch);
         }
+        Some(lease_remaining.saturating_sub(1))
+    };
 
-        let plaintext = padded_plaintext[content_start..].to_vec();
-        if let Some(next) = next_lease_remaining {
-            *lease_remaining = next;
-        }
-        Ok(plaintext)
+    let padded_plaintext = if is_encrypted(self.header.encryption_type) {
+        let key = key_store
+            .aead_key(self.header.key_id)
+            .ok_or(MoqSecureError::InvalidKeyId(self.header.key_id))?;
+
+        aead_decrypt(
+            self.header.encryption_type,
+            key,
+            self.header.key_id,
+            self.header.ctr,
+            &self.aad_bytes(),
+            &self.payload,
+            &self.tag,
+        )?
+    } else {
+        self.payload.clone()
+    };
+
+    if padded_plaintext.len() < PAD_LEN_FIELD_LEN {
+        return Err(MoqSecureError::InvalidPadLength);
     }
+
+    let mut pad_len_bytes = [0u8; PAD_LEN_FIELD_LEN];
+    pad_len_bytes.copy_from_slice(&padded_plaintext[..PAD_LEN_FIELD_LEN]);
+    let pad_len = u32::from_be_bytes(pad_len_bytes) as usize;
+
+    let content_start = PAD_LEN_FIELD_LEN
+        .checked_add(pad_len)
+        .ok_or(MoqSecureError::InvalidPadLength)?;
+    if content_start > padded_plaintext.len() {
+        return Err(MoqSecureError::InvalidPadLength);
+    }
+
+    let plaintext = padded_plaintext[content_start..].to_vec();
+    if let Some(next) = next_lease_remaining {
+        *lease_remaining = next;
+    }
+    Ok(plaintext)
+}
+
 }
 
 fn sign_digest(
