@@ -10,26 +10,141 @@ Encryption algorithms:
 - **ChaCha20-Poly1305**
 - **AES-256-GCM**
 
-Signature algorithm:
+Signature algorithms:
 - **Ed25519**
-- **ML-DSA*** (Post-Quantum / Post-AI / FUD-Upgrade)
+- **ML-DSA** (Post-Quantum / Post-AI / FUD-Upgrade)
 
-*ML-DSA supported in Rust, NodeJS (v24.7.0+), Chrome (155+) and Edge (155+). See [benchmarking](https://github.com/cathode-ray-tube/moq-secure/tree/main/benchmarking) for Chrome browser performance tests.
+*ML-DSA is supported in Rust, Node.js (v24.7.0+), Chrome (155+) and Edge (155+). See [benchmarking](https://github.com/cathode-ray-tube/moq-secure/tree/main/benchmarking) for Chrome browser performance tests.*
 
-> **Payload-Only Encryption:** MoQ is a content-agnostic transport format. MoQ-Secure encrypts only the frame’s media payload bytes. Transport framing and routing remain unchanged. **Metadata such as broadcast name, media codec and resolution remains unencrypted and visible to the relay.**
+> **Payload-only encryption:** MoQ is a content-agnostic transport format. MoQ-Secure encrypts only the frame’s media payload bytes. Transport framing and routing remain unchanged. **Metadata such as broadcast name, media codec and resolution remains unencrypted and visible to the relay.**
 
 ## Purpose
 
 People increasingly want to protect their communications from pervasive monitoring and mass surveillance. At the same time, audiences need confidence that media is genuine: in an era of deepfakes, you often can’t tell whether a video or audio clip truly came from the person it claims to be.
 
 MoQ-Secure is designed to provide:
-- **Privacy** for the media payload - so content can’t be inspected in transit
-- **Integrity** - so tampering is detected
-- **Authenticity** - so frames can be verified as coming from a particular publisher
-- **Flexibility** - balancing security and performance
+- **Privacy** for the media payload, so content can’t be inspected in transit
+- **Integrity**, so tampering is detected
+- **Authenticity**, so frames can be verified as coming from a particular publisher
+- **Flexibility**, balancing security and performance
 
-Publishers are able to use **any** public MOQ CDN, with the hosting provider unable to see the content. Consumers can verify the publisher of the content, wherever they receive it from.
+Publishers are able to use **any** public MoQ CDN, with the hosting provider unable to see the content. Consumers can verify the publisher of the content, wherever they receive it from.
 
-## A moq-secure frame is nested entirely within the payload of a moq frame.
+## Standalone Rust example
+
+This example creates a standalone Rust project that uses ML-DSA-65 to sign a frame and ChaCha20-Poly1305 to encrypt it. It then serializes the frame, decrypts and verifies it, and prints the original payload.
+
+### 1. Create a project
+
+```sh
+cargo new moq-secure-demo
+cd moq-secure-demo
+```
+
+### 2. Add dependencies
+
+Replace the contents of `Cargo.toml` with:
+
+```toml
+[package]
+name = "moq-secure-demo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+moq-secure = "0.2.0"
+fips204 = "0.5"
+rand = "0.8"
+```
+
+### 3. Add the example program
+
+Replace the contents of `src/main.rs` with:
+
+```rust
+use std::error::Error;
+
+use fips204::{
+    ml_dsa_65::KG,
+    traits::{KeyGen, SerDes},
+};
+use moq_secure::{
+    decrypt_frame, encrypt_frame, InMemoryKeyStore, SigningKey, VerifyingKey,
+    ENCRYPTION_CHACHA20_POLY1305,
+};
+use rand::{rngs::OsRng, RngCore};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut rng = OsRng;
+
+    // Generate a fresh 32-byte encryption key and load it into the key store.
+    let mut encryption_key = [0u8; 32];
+    rng.fill_bytes(&mut encryption_key);
+
+    let key_id = 1;
+    let mut key_store = InMemoryKeyStore::empty();
+    key_store.set_key(key_id, encryption_key);
+
+    // Generate an ML-DSA-65 key pair from a fresh 32-byte seed.
+    let mut signing_seed = [0u8; 32];
+    rng.fill_bytes(&mut signing_seed);
+
+    let (public_key, _private_key) = KG::keygen_from_seed(&signing_seed);
+    let public_key_bytes = public_key.into_bytes();
+
+    // moq-secure imports the ML-DSA private key from the same seed.
+    let signing_key =
+        SigningKey::import_ml_dsa_65_private_key(&signing_seed)?;
+    let verifying_key =
+        VerifyingKey::import_ml_dsa_65_public_key(&public_key_bytes)?;
+
+    let payload = b"Hello from an ML-DSA-signed MoQ frame!";
+
+    // A nonzero signed-frame lease and `true` request a signature on this frame.
+    let frame = encrypt_frame(
+        &key_store,
+        &signing_key,
+        key_id,
+        0,    // Counter; do not reuse with this key.
+        1,    // Signed-frame lease.
+        true, // Sign this frame.
+        ENCRYPTION_CHACHA20_POLY1305,
+        0,    // Padding length.
+        payload,
+    )?;
+
+    let encoded_frame = frame.serialize()?;
+
+    // Verify the signature and decrypt the frame.
+    let mut lease_remaining = 0;
+    let decrypted = decrypt_frame(
+        &key_store,
+        &verifying_key,
+        &mut lease_remaining,
+        &encoded_frame,
+    )?;
+
+    println!("{}", String::from_utf8(decrypted)?);
+    Ok(())
+}
+```
+
+### 4. Run it
+
+```sh
+cargo run
+```
+
+The program should print:
+
+```text
+Hello from an ML-DSA-signed MoQ frame!
+```
+
+The example generates temporary keys each time it runs. In an application, securely provision and persist keys as appropriate, and share the verifying public key with recipients through a trusted mechanism. Never reuse a frame counter with the same encryption key.
+
+## Frame layout
+
+A MoQ-Secure frame is nested entirely within the payload of a MoQ frame.
 
 ![moq-secure frame layout](https://raw.githubusercontent.com/cathode-ray-tube/moq-secure/main/assets/moq-secure-frame-layout-new.jpeg)
