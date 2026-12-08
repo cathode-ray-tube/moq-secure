@@ -30,6 +30,12 @@ MoQ-Secure is designed to provide:
 
 Publishers are able to use **any** public MoQ CDN, with the hosting provider unable to see the content. Consumers can verify the publisher of the content, wherever they receive it from.
 
+## Using the library directly vs. using an app integration
+
+The example below demonstrates how to use `moq-secure` directly in your own Rust application. This is useful when you already have data to protect—such as text or a stream of bytes—or when your application manages its own audio/video encoder and decoder. Your code creates and processes MoQ-Secure frames, then passes them to the rest of your transport and media pipeline.
+
+If you want to publish or play camera or screen-share media without manually wiring up the media pipeline, use an application that integrates `moq-secure`. Broadcaster and player integrations provide that functionality through the app, so you don’t need to configure the encoders, decoders, camera, or screen capture yourself.
+
 ## Standalone Rust example
 
 This example creates a standalone Rust project that uses ML-DSA-65 to sign a frame and ChaCha20-Poly1305 to encrypt it. It then serializes the frame, decrypts and verifies it, and prints the original payload.
