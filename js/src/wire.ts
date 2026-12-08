@@ -7,7 +7,8 @@ import {
   EncryptionType,
   FIXED_HEADER_LEN,
   MAGIC,
-  SIG_SLOT_LEN,
+  SIGNATURE_LENGTH,
+  SignatureType,
   VERSION,
 } from "./constants.js";
 
@@ -28,6 +29,62 @@ import {
 ed25519.hashes.sha512 = (...messages: Uint8Array[]) => {
   return sha512(concatBytes(...messages));
 };
+
+export type SigningAlgorithm =
+  | typeof SignatureType.ED25519
+  | typeof SignatureType.ML_DSA_44
+  | typeof SignatureType.ML_DSA_65
+  | typeof SignatureType.ML_DSA_87;
+
+const ML_DSA_NAME: Partial<Record<SignatureType, string>> = {
+  [SignatureType.ML_DSA_44]: "ML-DSA-44",
+  [SignatureType.ML_DSA_65]: "ML-DSA-65",
+  [SignatureType.ML_DSA_87]: "ML-DSA-87",
+};
+
+type SubtleCryptoConstructorWithSupports = typeof SubtleCrypto & {
+  supports?: (
+    operation: string,
+    algorithm: AlgorithmIdentifier,
+  ) => boolean;
+};
+
+function subtleCrypto(): SubtleCrypto {
+  const subtle = globalThis.crypto?.subtle;
+
+  if (!subtle) {
+    throw new Error("WebCrypto SubtleCrypto is unavailable");
+  }
+
+  return subtle;
+}
+
+function requireMlDsaSupport(
+  operation: "importKey" | "sign" | "verify",
+  algorithmName: string,
+): void {
+  const Subtle = (
+    globalThis as typeof globalThis & {
+      SubtleCrypto?: SubtleCryptoConstructorWithSupports;
+    }
+  ).SubtleCrypto;
+
+  if (
+    typeof Subtle?.supports !== "function" ||
+    !Subtle.supports(operation, { name: algorithmName })
+  ) {
+    throw new Error(
+      `WebCrypto does not support ${algorithmName} ${operation}`,
+    );
+  }
+}
+
+
+function isSignatureType(value: number): value is SignatureType {
+  return Number.isInteger(value) &&
+    value >= SignatureType.UNSIGNED &&
+    value <= SignatureType.ML_DSA_87;
+}
 
 function isEncryptionType(
   value: number,
@@ -89,6 +146,117 @@ function encodeUint32BE(value: number): Uint8Array {
   return result;
 }
 
+async function importMlDsaPrivateKey(
+  signatureType: SignatureType,
+  seed: Uint8Array,
+): Promise<CryptoKey> {
+  const algorithmName = ML_DSA_NAME[signatureType];
+
+  if (!algorithmName) {
+    throw MoqSecureError.invalidSigType(signatureType);
+  }
+
+  if (seed.length !== 32) {
+    throw new Error(
+      `${algorithmName} private key seed must be exactly 32 bytes`,
+    );
+  }
+
+  requireMlDsaSupport("importKey", algorithmName);
+
+  return subtleCrypto().importKey(
+    "raw-seed" as KeyFormat,
+    seed,
+    { name: algorithmName },
+    false,
+    ["sign"],
+  );
+}
+
+async function importMlDsaPublicKey(
+  signatureType: SignatureType,
+  publicKey: Uint8Array,
+): Promise<CryptoKey> {
+  const algorithmName = ML_DSA_NAME[signatureType];
+
+  if (!algorithmName) {
+    throw MoqSecureError.invalidSigType(signatureType);
+  }
+
+  requireMlDsaSupport("importKey", algorithmName);
+
+  return subtleCrypto().importKey(
+    "raw-public" as KeyFormat,
+    publicKey,
+    { name: algorithmName },
+    false,
+    ["verify"],
+  );
+}
+
+async function signDigest(
+  signatureType: SigningAlgorithm,
+  privateKey: Uint8Array,
+  digest: Uint8Array,
+): Promise<Uint8Array> {
+  if (signatureType === SignatureType.ED25519) {
+    return ed25519.sign(digest, privateKey);
+  }
+
+  const algorithmName = ML_DSA_NAME[signatureType];
+
+  if (!algorithmName) {
+    throw MoqSecureError.invalidSigType(signatureType);
+  }
+
+  requireMlDsaSupport("sign", algorithmName);
+  const key = await importMlDsaPrivateKey(signatureType, privateKey);
+  const signature = new Uint8Array(
+    await subtleCrypto().sign(
+      { name: algorithmName },
+      key,
+      digest,
+    ),
+  );
+
+  if (signature.length !== SIGNATURE_LENGTH[signatureType]) {
+    throw MoqSecureError.invalidSignature();
+  }
+
+  return signature;
+}
+
+async function verifyDigest(
+  signatureType: SignatureType,
+  publicKey: Uint8Array,
+  digest: Uint8Array,
+  signature: Uint8Array,
+): Promise<boolean> {
+  if (signature.length !== SIGNATURE_LENGTH[signatureType]) {
+    return false;
+  }
+
+  if (signatureType === SignatureType.ED25519) {
+    return ed25519.verify(signature, digest, publicKey);
+  }
+
+  const algorithmName = ML_DSA_NAME[signatureType];
+
+  if (!algorithmName) {
+    throw MoqSecureError.invalidSigType(signatureType);
+  }
+
+  requireMlDsaSupport("verify", algorithmName);
+  const key = await importMlDsaPublicKey(signatureType, publicKey);
+
+  return subtleCrypto().verify(
+    { name: algorithmName },
+    key,
+    signature,
+    digest,
+  );
+}
+
 export class WireHeader {
   constructor(
     public readonly magic: Uint8Array,
@@ -96,7 +264,7 @@ export class WireHeader {
     public readonly keyId: number,
     public readonly ctr: bigint,
     public readonly nSigned: number,
-    public readonly sigFlag: number,
+    public readonly sigType: number,
     public readonly encryptionType: number,
   ) {}
 
@@ -118,7 +286,7 @@ export class WireHeader {
     offset += 8;
 
     result[offset++] = this.nSigned;
-    result[offset++] = this.sigFlag;
+    result[offset++] = this.sigType;
     result[offset++] = this.encryptionType;
 
     return result;
@@ -129,6 +297,18 @@ export class WireHeader {
   }
 
   validate(): void {
+    if (
+  !Number.isInteger(this.keyId) ||
+  this.keyId < 0 ||
+  this.keyId > 0xff
+) {
+  throw new MoqSecureError(
+    "InvalidKeyId",
+    `keyId must be an unsigned byte, got ${this.keyId}`,
+    this.keyId,
+  );
+}
+    
     if (!equalBytes(this.magic, MAGIC)) {
       throw MoqSecureError.invalidMagic();
     }
@@ -148,11 +328,8 @@ export class WireHeader {
       );
     }
 
-    if (this.sigFlag !== 0 && this.sigFlag !== 1) {
-      throw new MoqSecureError(
-        "InvalidSigFlag",
-        `sigFlag must be 0 or 1, got ${this.sigFlag}`,
-      );
+    if (!isSignatureType(this.sigType)) {
+      throw MoqSecureError.invalidSigType(this.sigType);
     }
 
     if (!isEncryptionType(this.encryptionType)) {
@@ -161,10 +338,13 @@ export class WireHeader {
       );
     }
 
-    if (this.nSigned === 0 && this.sigFlag !== 0) {
+    if (
+      this.nSigned === 0 &&
+      this.sigType !== SignatureType.UNSIGNED
+    ) {
       throw new MoqSecureError(
         "SigningMismatch",
-        "signing is disabled but sigFlag indicates a signature",
+        "signing is disabled but sig_type indicates a signature",
       );
     }
   }
@@ -215,9 +395,8 @@ export class Frame {
 
     header.validate();
 
-    const signatureLength = header.sigFlag === 1
-      ? SIG_SLOT_LEN
-      : 0;
+    const signatureLength =
+      SIGNATURE_LENGTH[header.sigType as SignatureType];
 
     if (input.length < FIXED_HEADER_LEN + signatureLength) {
       throw MoqSecureError.truncated();
@@ -225,15 +404,10 @@ export class Frame {
 
     const bodyEnd = input.length - signatureLength;
     const body = input.slice(FIXED_HEADER_LEN, bodyEnd);
-
     let signature: Uint8Array | undefined;
 
     if (signatureLength > 0) {
       signature = input.slice(bodyEnd);
-
-      if (signature.length !== SIG_SLOT_LEN) {
-        throw MoqSecureError.truncated();
-      }
 
       if (signature.every((byte) => byte === 0)) {
         throw MoqSecureError.invalidSignature();
@@ -266,18 +440,29 @@ export class Frame {
   }
 
   serialize(): Uint8Array {
+    const signatureLength =
+      SIGNATURE_LENGTH[this.header.sigType as SignatureType];
+
+    if (signatureLength === undefined) {
+      throw MoqSecureError.invalidSigType(this.header.sigType);
+    }
+
+    if (
+      signatureLength === 0
+        ? this.signature !== undefined
+        : !this.signature || this.signature.length !== signatureLength
+    ) {
+      throw MoqSecureError.invalidSignature();
+    }
+
     const body = this.header.encryptionType !== EncryptionType.NONE
       ? concat(this.payload, this.tag)
       : this.payload;
 
-    const signature = this.header.sigFlag === 1
-      ? this.signature ?? new Uint8Array(SIG_SLOT_LEN)
-      : new Uint8Array();
-
     return concat(
       this.header.encode(),
       body,
-      signature,
+      this.signature ?? new Uint8Array(),
     );
   }
 
@@ -298,27 +483,29 @@ export class Frame {
   async decodePlaintext(
     keyStore: KeyStore,
     broadcasterPublicKey: Uint8Array,
+    signatureType: SignatureType,
     lease: { remaining: number },
   ): Promise<Uint8Array> {
     const signingEnabled = this.header.nSigned > 0;
-    const signed = this.header.sigFlag === 1;
+    const signed = this.header.sigType !== SignatureType.UNSIGNED;
 
     if (!signingEnabled) {
-      if (this.header.sigFlag !== 0 || this.signature) {
+      if (signed || this.signature) {
         throw new MoqSecureError(
           "SigningMismatch",
           "signing is disabled but a signature is present",
         );
       }
     } else if (signed) {
-      if (!this.signature) {
+      if (this.header.sigType !== signatureType || !this.signature) {
         throw MoqSecureError.invalidSignature();
       }
 
-      const valid = await ed25519.verify(
-        this.signature,
-        this.digestForSignature(),
+      const valid = await verifyDigest(
+        signatureType,
         broadcasterPublicKey,
+        this.digestForSignature(),
+        this.signature,
       );
 
       if (!valid) {
@@ -379,14 +566,9 @@ export class Frame {
     }
 
     if (signingEnabled) {
-      if (signed) {
-        lease.remaining = Math.max(
-          this.header.nSigned - 1,
-          0,
-        );
-      } else {
-        lease.remaining--;
-      }
+      lease.remaining = signed
+        ? Math.max(this.header.nSigned - 1, 0)
+        : lease.remaining - 1;
     }
 
     return plaintext;
@@ -396,6 +578,7 @@ export class Frame {
 export async function encryptFrame(
   keyStore: KeyStore,
   broadcasterPrivateKey: Uint8Array,
+  signingAlgorithm: SigningAlgorithm,
   keyId: number,
   ctr: bigint,
   nSigned: number,
@@ -405,12 +588,13 @@ export async function encryptFrame(
   plaintext: Uint8Array,
 ): Promise<Frame> {
   if (!isEncryptionType(encryptionType)) {
-    throw MoqSecureError.unsupportedAlgorithm(
-      encryptionType,
-    );
+    throw MoqSecureError.unsupportedAlgorithm(encryptionType);
   }
 
-  const sigFlag = nSigned !== 0 && maybeSign ? 1 : 0;
+  const shouldSign = nSigned !== 0 && maybeSign;
+  const sigType = shouldSign
+    ? signingAlgorithm
+    : SignatureType.UNSIGNED;
 
   const header = new WireHeader(
     MAGIC,
@@ -418,7 +602,7 @@ export async function encryptFrame(
     keyId,
     ctr,
     nSigned,
-    sigFlag,
+    sigType,
     encryptionType,
   );
 
@@ -435,14 +619,10 @@ export async function encryptFrame(
   if (encryptionType === EncryptionType.NONE) {
     payload = paddedPlaintext;
   } else {
-    const algorithm = algorithmForEncryptionType(
-      encryptionType,
-    );
+    const algorithm = algorithmForEncryptionType(encryptionType);
 
     if (!algorithm) {
-      throw MoqSecureError.unsupportedAlgorithm(
-        encryptionType,
-      );
+      throw MoqSecureError.unsupportedAlgorithm(encryptionType);
     }
 
     const key = keyStore.aeadKey(keyId);
@@ -474,13 +654,14 @@ export async function encryptFrame(
     tag,
   });
 
-  if (sigFlag === 0) {
+  if (!shouldSign) {
     return unsignedFrame;
   }
 
-  const signature = await ed25519.sign(
-    unsignedFrame.digestForSignature(),
+  const signature = await signDigest(
+    signingAlgorithm,
     broadcasterPrivateKey,
+    unsignedFrame.digestForSignature(),
   );
 
   return new Frame({
@@ -494,6 +675,7 @@ export async function encryptFrame(
 export async function decryptFrame(
   keyStore: KeyStore,
   broadcasterPublicKey: Uint8Array,
+  signatureType: SignatureType,
   lease: { remaining: number },
   frameBytes: Uint8Array,
 ): Promise<Uint8Array> {
@@ -502,6 +684,7 @@ export async function decryptFrame(
   return frame.decodePlaintext(
     keyStore,
     broadcasterPublicKey,
+    signatureType,
     lease,
   );
 }

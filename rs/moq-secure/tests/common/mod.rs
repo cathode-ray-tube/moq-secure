@@ -10,6 +10,15 @@ pub struct VectorFile {
     #[serde(rename = "ed25519Seed")]
     pub ed25519_seed: String,
 
+    #[serde(rename = "mlDsa44Seed")]
+    pub ml_dsa_44_seed: String,
+
+    #[serde(rename = "mlDsa65Seed")]
+    pub ml_dsa_65_seed: String,
+
+    #[serde(rename = "mlDsa87Seed")]
+    pub ml_dsa_87_seed: String,
+
     #[serde(rename = "nonceVectors")]
     pub nonce_vectors: Vec<NonceVector>,
 
@@ -56,4 +65,3 @@ pub fn read_vectors() -> VectorFile {
 pub fn hex_decode(value: &str) -> Vec<u8> {
     hex::decode(value).expect("valid hex")
 }
-

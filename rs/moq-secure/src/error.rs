@@ -20,8 +20,14 @@ pub enum MoqSecureError {
     #[error("invalid padding length")]
     InvalidPadLength,
 
-    #[error("invalid sigFlag: expected 0 or 1, got {0}")]
-    InvalidSigFlag(u8),
+    #[error("unsupported signature type: {0}")]
+    InvalidSigType(u8),
+
+    #[error("invalid key length: expected {expected} bytes, got {actual}")]
+    InvalidKeyLength { expected: usize, actual: usize },
+
+    #[error("invalid key encoding")]
+    InvalidKey,
 
     #[error("AEAD authentication failed")]
     AeadAuthFailed,
@@ -29,14 +35,10 @@ pub enum MoqSecureError {
     #[error("signature invalid or signature verification failed")]
     InvalidSignature,
 
-    #[error(
-        "signing is disabled but sigFlag indicates a signature or sigSlot is non-zero"
-    )]
+    #[error("signing is disabled but sigFlag indicates a signature or sigSlot is non-zero")]
     SigningMismatch,
 
-    #[error(
-        "signing enabled but sigFlag indicates a signature while sigSlot is missing or zero"
-    )]
+    #[error("signing enabled but sigFlag indicates a signature while sigSlot is missing or zero")]
     MissingSigSlot,
 
     #[error("signature present with sigFlag=1 but nSigned is 0")]
@@ -54,4 +56,3 @@ pub enum MoqSecureError {
     #[error("encryption counter exhausted")]
     EncryptionCounterExhausted,
 }
-

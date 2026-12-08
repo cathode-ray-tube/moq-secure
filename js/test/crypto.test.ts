@@ -36,7 +36,7 @@ const algorithms: AeadAlgorithm[] = [
 
 const hex = (value: string): Uint8Array =>
   Uint8Array.from(
-    value.match(/../g)?.map((part) => parseInt(part, 16)) ?? [],
+    value.match(/../g)?.map((part) => Number.parseInt(part, 16)) ?? [],
   );
 
 const encodeUint32BE = (value: number): Uint8Array =>
@@ -62,7 +62,6 @@ const concat = (...values: Uint8Array[]): Uint8Array => {
   );
 
   let offset = 0;
-
   for (const value of values) {
     result.set(value, offset);
     offset += value.length;
@@ -108,10 +107,9 @@ describe("crypto", () => {
     const serialized = hex(expected.frame);
     const tag = hex(expected.tag);
 
-    const plaintext = hex(expected.plaintext);
     const paddedPlaintext = concat(
       encodeUint32BE(expected.padLen),
-      prependZeroPadding(plaintext, expected.padLen),
+      prependZeroPadding(hex(expected.plaintext), expected.padLen),
     );
 
     const keyId = header[5];
@@ -127,12 +125,8 @@ describe("crypto", () => {
     );
 
     expect(result.ciphertext).toEqual(
-      serialized.slice(
-        header.length,
-        serialized.length - tag.length,
-      ),
+      serialized.slice(header.length, serialized.length - tag.length),
     );
-
     expect(result.tag).toEqual(tag);
 
     await expect(
@@ -173,12 +167,8 @@ describe("crypto", () => {
     );
 
     expect(result.ciphertext).toEqual(
-      serialized.slice(
-        header.length,
-        serialized.length - tag.length,
-      ),
+      serialized.slice(header.length, serialized.length - tag.length),
     );
-
     expect(result.tag).toEqual(tag);
 
     await expect(
@@ -197,10 +187,7 @@ describe("crypto", () => {
   it.each(algorithms)(
     "round-trips binary plaintext with %s",
     async (algorithm) => {
-      const aad = hex(
-        "4d4f515301070000000000000000000000000001",
-      );
-
+      const aad = hex("4d4f515301070000000000000000000000000001");
       const plaintext = hex("0001027f80feff");
 
       const result = await aeadEncrypt(
@@ -276,9 +263,7 @@ describe("crypto", () => {
           result.tag,
         ),
       ).rejects.toThrowError(
-        expect.objectContaining({
-          code: "AeadAuthFailed",
-        }),
+        expect.objectContaining({ code: "AeadAuthFailed" }),
       );
     },
   );
@@ -306,9 +291,35 @@ describe("crypto", () => {
           result.tag,
         ),
       ).rejects.toThrowError(
-        expect.objectContaining({
-          code: "AeadAuthFailed",
-        }),
+        expect.objectContaining({ code: "AeadAuthFailed" }),
+      );
+    },
+  );
+
+  it.each(algorithms)(
+    "rejects an authentication tag of the wrong length with %s",
+    async (algorithm) => {
+      const result = await aeadEncrypt(
+        algorithm,
+        key,
+        3,
+        4n,
+        new Uint8Array(),
+        new Uint8Array([5, 6]),
+      );
+
+      await expect(
+        aeadDecrypt(
+          algorithm,
+          key,
+          3,
+          4n,
+          new Uint8Array(),
+          result.ciphertext,
+          new Uint8Array(15),
+        ),
+      ).rejects.toThrowError(
+        expect.objectContaining({ code: "AeadAuthFailed" }),
       );
     },
   );
