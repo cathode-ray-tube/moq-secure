@@ -12,6 +12,9 @@ Encryption algorithms:
 
 Signature algorithm:
 - **Ed25519**
+- **ML-DSA*** (Post-Quantum / Post-AI / FUD-Upgrade)
+
+*ML-DSA supported in Rust, NodeJS (v24.7.0+), Chrome (155+) and Edge (155+). See [benchmarking](https://github.com/cathode-ray-tube/moq-secure/tree/main/benchmarking) for Chrome browser performance tests.
 
 > **Payload-Only Encryption:** MoQ is a content-agnostic transport format. MoQ-Secure encrypts only the frame’s media payload bytes. Transport framing and routing remain unchanged. **Metadata such as broadcast name, media codec and resolution remains unencrypted and visible to the relay.**
 
@@ -29,4 +32,4 @@ Publishers are able to use **any** public MOQ CDN, with the hosting provider una
 
 ## A moq-secure frame is nested entirely within the payload of a moq frame.
 
-![moq-secure frame layout](https://raw.githubusercontent.com/cathode-ray-tube/moq-secure/main/assets/moq-secure-layout.jpeg)
+![moq-secure frame layout](https://raw.githubusercontent.com/cathode-ray-tube/moq-secure/main/assets/moq-secure-layout-new.jpeg)
