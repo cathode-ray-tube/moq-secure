@@ -255,7 +255,7 @@ fn rejects_ml_dsa_87_truncated_signature() {
 }
 
 #[test]
-fn rejects_invalid_signing_state_during_decryption() {
+fn rejects_invalid_signature_during_decryption() {
     let key_store = test_key_store();
     let verifying_key = test_verifying_key();
 
@@ -270,10 +270,10 @@ fn rejects_invalid_signing_state_during_decryption() {
         &frame,
     );
 
-   assert!(
-    matches!(result, Err(MoqSecureError::SigningMismatch)),
-    "expected SigningMismatch, got: {result:?}",
-);
+    assert!(
+        matches!(result, Err(MoqSecureError::InvalidSignature)),
+        "expected InvalidSignature, got: {result:?}",
+    );
 }
 
 #[test]
