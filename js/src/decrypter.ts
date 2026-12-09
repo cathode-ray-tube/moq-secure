@@ -1,5 +1,4 @@
-import { SignatureType } from "./constants.js";
-import { decryptFrame, Frame } from "./wire.js";
+import { Frame } from "./wire.js";
 import type { KeyStore } from "./keys.js";
 
 export interface FrameDecrypter {
@@ -9,7 +8,6 @@ export interface FrameDecrypter {
 export interface MoqSecureDecrypterProps {
   keyStore: KeyStore;
   broadcasterPublicKey: Uint8Array;
-  signatureType: SignatureType;
 }
 
 export type PlaybackMode = "live" | "rewind";
@@ -22,7 +20,6 @@ interface CounterState {
 export class MoqSecureDecrypter implements FrameDecrypter {
   readonly keyStore: KeyStore;
   readonly broadcasterPublicKey: Uint8Array;
-  readonly signatureType: SignatureType;
 
   #leaseRemaining = 0;
   #mode: PlaybackMode = "live";
@@ -32,16 +29,17 @@ export class MoqSecureDecrypter implements FrameDecrypter {
   constructor(props: MoqSecureDecrypterProps) {
     this.keyStore = props.keyStore;
     this.broadcasterPublicKey = props.broadcasterPublicKey.slice();
-    this.signatureType = props.signatureType;
   }
 
   static withLease(
     keyStore: KeyStore,
     broadcasterPublicKey: Uint8Array,
-    signatureType: SignatureType,
     leaseRemaining: number,
   ): MoqSecureDecrypter {
-    const result = new MoqSecureDecrypter({ keyStore, broadcasterPublicKey, signatureType });
+    const result = new MoqSecureDecrypter({
+      keyStore,
+      broadcasterPublicKey,
+    });
     result.#setLease(leaseRemaining);
     return result;
   }
@@ -64,7 +62,9 @@ export class MoqSecureDecrypter implements FrameDecrypter {
 
   beginRewind(): void {
     this.#mode = "rewind";
-    for (const state of this.#counters.values()) delete state.playbackCtr;
+    for (const state of this.#counters.values()) {
+      delete state.playbackCtr;
+    }
   }
 
   #setLease(value: number): void {
@@ -93,7 +93,9 @@ export class MoqSecureDecrypter implements FrameDecrypter {
     }
 
     if (this.#mode === "live") {
-      if (state.liveMaxCtr === undefined || ctr > state.liveMaxCtr) state.liveMaxCtr = ctr;
+      if (state.liveMaxCtr === undefined || ctr > state.liveMaxCtr) {
+        state.liveMaxCtr = ctr;
+      }
     } else {
       state.playbackCtr = ctr;
     }
@@ -101,7 +103,9 @@ export class MoqSecureDecrypter implements FrameDecrypter {
 
   async decrypt(ciphertext: Uint8Array): Promise<Uint8Array> {
     let release!: () => void;
-    const current = new Promise<void>((resolve) => { release = resolve; });
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const previous = this.#decryptTail;
     this.#decryptTail = previous.catch(() => undefined).then(() => current);
     await previous.catch(() => undefined);
@@ -113,12 +117,10 @@ export class MoqSecureDecrypter implements FrameDecrypter {
       this.#checkCounter(keyId, ctr);
 
       const lease = { remaining: this.#leaseRemaining };
-      const plaintext = await decryptFrame(
+      const plaintext = await frame.decodePlaintext(
         this.keyStore,
         this.broadcasterPublicKey,
-        this.signatureType,
         lease,
-        ciphertext,
       );
 
       this.#leaseRemaining = lease.remaining;
@@ -129,4 +131,3 @@ export class MoqSecureDecrypter implements FrameDecrypter {
     }
   }
 }
-
