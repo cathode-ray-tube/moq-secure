@@ -1,6 +1,6 @@
 # moq-secure-chat
 
-**DEPRECATED: will only work with version 0.1.10 of @cathode-ray-tube/moq-secure if at all.  Only still present in the repo to provide some additional code inspiration for uses of the library**
+**DEPRECATED: will only work with version 0.1.10 of @cathode-ray-tube/moq-secure, if at all.  Only still present in the repo to provide some additional code inspiration for uses of the library**
 
 A browser-based AES-256-GCM encrypted chat example using MoQ, `moq-secure`,
 and a custom `<moq-secure-chat>` web component.
