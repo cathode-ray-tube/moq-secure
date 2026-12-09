@@ -376,7 +376,7 @@ export class Frame {
     if (input.length < FIXED_HEADER_LEN) {
       throw MoqSecureError.truncated();
     }
-
+console.log({ inputType: input?.constructor?.name, bufferType: input?.buffer?.constructor?.name, isArrayBuffer: input?.buffer instanceof ArrayBuffer });
     const view = new DataView(
       input.buffer,
       input.byteOffset,
