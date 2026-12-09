@@ -2,12 +2,6 @@
 
 Encryption and signing utilities for secure media payloads.
 
-This package is maintained separately from the upstream MoQ JavaScript
-packages. The corresponding secure publish and watch packages are:
-
-- [`@cathode-ray-tube/moq-secure-publish`](https://www.npmjs.com/package/@cathode-ray-tube/moq-secure-publish)
-- [`@cathode-ray-tube/moq-secure-watch`](https://www.npmjs.com/package/@cathode-ray-tube/moq-secure-watch)
-
 ## Choose how to use MoQ-Secure
 
 Use this library directly when you want to integrate encryption and signing
