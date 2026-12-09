@@ -1,21 +1,10 @@
 # Basic JavaScript Example
 
-This example demonstrates a basic AES-256-GCM encrypted `moq-secure` frame round trip:
+### Encrypt, sign, decrypt, and verify a payload
 
-1. Generate a 32-byte AES-256 encryption key.
-2. Store the key in an in-memory key store.
-3. Encrypt plaintext into a `Frame` using AES-256-GCM.
-4. Serialize the frame to bytes.
-5. Decrypt the serialized frame.
-6. Print the recovered plaintext.
+This example generates an ML-DSA-65 key pair with the Web Crypto API, exports the key material in the formats expected by this package, encrypts and signs a frame, then decrypts and verifies it.
 
-The example uses encryption without signatures. The `nSigned` value is `0`, so the placeholder signing keys are not used.
-
-The encryption type value is:
-
-```text
-2 = AES-256-GCM
-```
+The runtime must support Web Crypto ML-DSA-65, including the "raw-seed" and "raw-public" key formats. The package uses the private-key seed for signing and the public-key bytes for verification.
 
 ## Run
 
@@ -30,7 +19,7 @@ npm run start --workspace @moq-secure/example-basic
 Expected output:
 
 ```text
-hello from moq-secure
+Hello from an ML-DSA-signed MoQ frame!
 ```
 
 ## Source
