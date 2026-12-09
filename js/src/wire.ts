@@ -574,6 +574,7 @@ export class Frame {
 
   return plaintext;
 }
+}
 
 export async function encryptFrame(
   keyStore: KeyStore,
