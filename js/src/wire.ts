@@ -480,99 +480,99 @@ export class Frame {
     );
   }
 
-  async decodePlaintext(
-    keyStore: KeyStore,
-    broadcasterPublicKey: Uint8Array,
-    signatureType: SignatureType,
-    lease: { remaining: number },
-  ): Promise<Uint8Array> {
-    const signingEnabled = this.header.nSigned > 0;
-    const signed = this.header.sigType !== SignatureType.UNSIGNED;
+ async decodePlaintext(
+  keyStore: KeyStore,
+  broadcasterPublicKey: Uint8Array,
+  lease: { remaining: number },
+): Promise<Uint8Array> {
+  const signingEnabled = this.header.nSigned > 0;
+  const signed = this.header.sigType !== SignatureType.UNSIGNED;
 
-    if (!signingEnabled) {
-      if (signed || this.signature) {
-        throw new MoqSecureError(
-          "SigningMismatch",
-          "signing is disabled but a signature is present",
-        );
-      }
-    } else if (signed) {
-      if (this.header.sigType !== signatureType || !this.signature) {
-        throw MoqSecureError.invalidSignature();
-      }
-
-      const valid = await verifyDigest(
-        signatureType,
-        broadcasterPublicKey,
-        this.digestForSignature(),
-        this.signature,
+  if (!signingEnabled) {
+    if (signed || this.signature) {
+      throw new MoqSecureError(
+        "SigningMismatch",
+        "signing is disabled but a signature is present",
       );
-
-      if (!valid) {
-        throw MoqSecureError.invalidSignature();
-      }
-    } else if (
-      !Number.isSafeInteger(lease.remaining) ||
-      lease.remaining <= 0
-    ) {
+    }
+  } else if (signed) {
+    if (!this.signature) {
       throw MoqSecureError.invalidSignature();
     }
 
-    let paddedPlaintext: Uint8Array;
+    // Frame.parse() validates the header's signature type.
+    const signatureType = this.header.sigType as SignatureType;
+    const valid = await verifyDigest(
+      signatureType,
+      broadcasterPublicKey,
+      this.digestForSignature(),
+      this.signature,
+    );
 
-    if (this.header.encryptionType === EncryptionType.NONE) {
-      paddedPlaintext = this.payload;
-    } else {
-      const algorithm = algorithmForEncryptionType(
-        this.header.encryptionType as EncryptionType,
-      );
-
-      if (!algorithm) {
-        throw MoqSecureError.unsupportedAlgorithm(
-          this.header.encryptionType,
-        );
-      }
-
-      const key = keyStore.aeadKey(this.header.keyId);
-
-      if (!key) {
-        throw new MoqSecureError(
-          "InvalidKeyId",
-          `unknown or not-loaded key_id: ${this.header.keyId}`,
-          this.header.keyId,
-        );
-      }
-
-      paddedPlaintext = await aeadDecrypt(
-        algorithm,
-        key,
-        this.header.keyId,
-        this.header.ctr,
-        this.aadBytes(),
-        this.payload,
-        this.tag,
-      );
+    if (!valid) {
+      throw MoqSecureError.invalidSignature();
     }
-
-    let plaintext: Uint8Array;
-
-    try {
-      plaintext = removePadding(paddedPlaintext);
-    } catch {
-      throw new MoqSecureError(
-        "InvalidPadLength",
-        "invalid padding length",
-      );
-    }
-
-    if (signingEnabled) {
-      lease.remaining = signed
-        ? Math.max(this.header.nSigned - 1, 0)
-        : lease.remaining - 1;
-    }
-
-    return plaintext;
+  } else if (
+    !Number.isSafeInteger(lease.remaining) ||
+    lease.remaining <= 0
+  ) {
+    throw MoqSecureError.invalidSignature();
   }
+
+  let paddedPlaintext: Uint8Array;
+
+  if (this.header.encryptionType === EncryptionType.NONE) {
+    paddedPlaintext = this.payload;
+  } else {
+    const algorithm = algorithmForEncryptionType(
+      this.header.encryptionType as EncryptionType,
+    );
+
+    if (!algorithm) {
+      throw MoqSecureError.unsupportedAlgorithm(
+        this.header.encryptionType,
+      );
+    }
+
+    const key = keyStore.aeadKey(this.header.keyId);
+
+    if (!key) {
+      throw new MoqSecureError(
+        "InvalidKeyId",
+        `unknown or not-loaded key_id: ${this.header.keyId}`,
+        this.header.keyId,
+      );
+    }
+
+    paddedPlaintext = await aeadDecrypt(
+      algorithm,
+      key,
+      this.header.keyId,
+      this.header.ctr,
+      this.aadBytes(),
+      this.payload,
+      this.tag,
+    );
+  }
+
+  let plaintext: Uint8Array;
+
+  try {
+    plaintext = removePadding(paddedPlaintext);
+  } catch {
+    throw new MoqSecureError(
+      "InvalidPadLength",
+      "invalid padding length",
+    );
+  }
+
+  if (signingEnabled) {
+    lease.remaining = signed
+      ? Math.max(this.header.nSigned - 1, 0)
+      : lease.remaining - 1;
+  }
+
+  return plaintext;
 }
 
 export async function encryptFrame(
@@ -675,7 +675,6 @@ export async function encryptFrame(
 export async function decryptFrame(
   keyStore: KeyStore,
   broadcasterPublicKey: Uint8Array,
-  signatureType: SignatureType,
   lease: { remaining: number },
   frameBytes: Uint8Array,
 ): Promise<Uint8Array> {
@@ -684,7 +683,7 @@ export async function decryptFrame(
   return frame.decodePlaintext(
     keyStore,
     broadcasterPublicKey,
-    signatureType,
     lease,
   );
 }
+
