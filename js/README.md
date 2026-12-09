@@ -94,7 +94,6 @@ const encryptedFrame = await encrypter.encrypt(payload);
 const decrypter = new MoqSecureDecrypter({
   keyStore,
   broadcasterPublicKey,
-  signatureType: SignatureType.ML_DSA_65,
 });
 
 const decrypted = await decrypter.decrypt(encryptedFrame);
