@@ -123,7 +123,6 @@ async function decryptEd25519Frame(
     frame.header.sigType === SignatureType.ED25519
       ? await ed25519PublicKey()
       : new Uint8Array(),
-    SignatureType.ED25519,
     lease,
     frame.serialize(),
   );
@@ -309,50 +308,55 @@ describe("WireHeader", () => {
 });
 
 describe("generated Ed25519 frame vectors", () => {
-  it.each(ed25519Vectors)("$name has the expected serialized components", async (expected) => {
-    const fields = headerFields(expected.header);
-    const frame = await encryptFrame(
-      storeWithKey(),
-      hex(testVectors.ed25519Seed),
-      SignatureType.ED25519,
-      fields.keyId,
-      fields.ctr,
-      fields.nSigned,
-      fields.sigType === SignatureType.ED25519,
-      fields.encryptionType as EncryptionType,
-      expected.padLen,
-      hex(expected.plaintext),
-    );
+  it.each(ed25519Vectors)(
+    "$name has the expected serialized components",
+    async (expected) => {
+      const fields = headerFields(expected.header);
+      const frame = await encryptFrame(
+        storeWithKey(),
+        hex(testVectors.ed25519Seed),
+        SignatureType.ED25519,
+        fields.keyId,
+        fields.ctr,
+        fields.nSigned,
+        fields.sigType === SignatureType.ED25519,
+        fields.encryptionType as EncryptionType,
+        expected.padLen,
+        hex(expected.plaintext),
+      );
 
-    expect(frame.header.encode()).toEqual(fields.bytes);
-    expect(frame.payload).toEqual(hex(expected.payload));
-    expect(frame.tag).toEqual(hex(expected.tag));
+      expect(frame.header.encode()).toEqual(fields.bytes);
+      expect(frame.payload).toEqual(hex(expected.payload));
+      expect(frame.tag).toEqual(hex(expected.tag));
 
-    if (expected.signature === null) {
-      expect(frame.signature).toBeUndefined();
-    } else {
-      expect(frame.signature).toEqual(hex(expected.signature));
-    }
-    expect(frame.serialize()).toEqual(hex(expected.frame));
-  });
+      if (expected.signature === null) {
+        expect(frame.signature).toBeUndefined();
+      } else {
+        expect(frame.signature).toEqual(hex(expected.signature));
+      }
+      expect(frame.serialize()).toEqual(hex(expected.frame));
+    },
+  );
 
-  it.each(ed25519Vectors)("$name decrypts to the expected plaintext and lease", async (expected) => {
-    const fields = headerFields(expected.header);
-    const signed = fields.sigType === SignatureType.ED25519;
-    const lease = { remaining: expected.initialLease };
+  it.each(ed25519Vectors)(
+    "$name decrypts to the expected plaintext and lease",
+    async (expected) => {
+      const fields = headerFields(expected.header);
+      const signed = fields.sigType === SignatureType.ED25519;
+      const lease = { remaining: expected.initialLease };
 
-    const plaintext = await decryptFrame(
-      fields.encryptionType !== 0 ? storeWithKey() : new InMemoryKeyStore(),
-      signed ? await ed25519PublicKey() : new Uint8Array(),
-      SignatureType.ED25519,
-      lease,
-      hex(expected.frame),
-    );
+      const plaintext = await decryptFrame(
+        fields.encryptionType !== 0 ? storeWithKey() : new InMemoryKeyStore(),
+        signed ? await ed25519PublicKey() : new Uint8Array(),
+        lease,
+        hex(expected.frame),
+      );
 
-    expect(plaintext).toEqual(hex(expected.plaintext));
-    expect(lease.remaining).toBe(expected.lease);
-    expect(lease.remaining).toBeGreaterThanOrEqual(0);
-  });
+      expect(plaintext).toEqual(hex(expected.plaintext));
+      expect(lease.remaining).toBe(expected.lease);
+      expect(lease.remaining).toBeGreaterThanOrEqual(0);
+    },
+  );
 });
 
 describe("generated ML-DSA frame vectors", () => {
@@ -371,7 +375,6 @@ describe("generated ML-DSA frame vectors", () => {
     const plaintext = await decryptFrame(
       storeWithKey(),
       entry.publicKey(),
-      entry.signatureType,
       lease,
       hex(expected.frame),
     );
@@ -392,8 +395,10 @@ describe("AES-256-GCM frames", () => {
     expect(frame.header.encryptionType).toBe(2);
     expect(frame.tag).toHaveLength(16);
     await expect(decryptFrame(
-      storeWithKey(), new Uint8Array(), SignatureType.ED25519,
-      { remaining: 0 }, frame.serialize(),
+      storeWithKey(),
+      new Uint8Array(),
+      { remaining: 0 },
+      frame.serialize(),
     )).resolves.toEqual(plaintext);
   });
 
@@ -405,8 +410,10 @@ describe("AES-256-GCM frames", () => {
     );
 
     await expect(decryptFrame(
-      storeWithKey(), await ed25519PublicKey(), SignatureType.ED25519,
-      { remaining: 0 }, frame.serialize(),
+      storeWithKey(),
+      await ed25519PublicKey(),
+      { remaining: 0 },
+      frame.serialize(),
     )).resolves.toEqual(plaintext);
   });
 
@@ -419,8 +426,10 @@ describe("AES-256-GCM frames", () => {
     serialized[16] = 1;
 
     await expect(decryptFrame(
-      storeWithKey(), new Uint8Array(), SignatureType.ED25519,
-      { remaining: 0 }, serialized,
+      storeWithKey(),
+      new Uint8Array(),
+      { remaining: 0 },
+      serialized,
     )).rejects.toThrow();
   });
 });
@@ -432,23 +441,35 @@ describe("ML-DSA frame signing and verification", () => {
       const { privateSeed, publicKey } = await makeMlDsaKeyPair(algorithmName);
       const plaintext = new Uint8Array([0, 1, 2, 127, 128, 255]);
       const frame = await encryptFrame(
-        storeWithKey(), privateSeed, signatureType as SigningAlgorithm,
-        7, 500n, 1, true, 1, 2, plaintext,
+        storeWithKey(),
+        privateSeed,
+        signatureType as SigningAlgorithm,
+        7,
+        500n,
+        1,
+        true,
+        1,
+        2,
+        plaintext,
       );
 
       expect(frame.signature).toBeDefined();
       expect(frame.signature).toHaveLength(SIGNATURE_LENGTH[signatureType]);
 
       await expect(decryptFrame(
-        storeWithKey(), publicKey, signatureType,
-        { remaining: 0 }, frame.serialize(),
+        storeWithKey(),
+        publicKey,
+        { remaining: 0 },
+        frame.serialize(),
       )).resolves.toEqual(plaintext);
 
       const tampered = frame.serialize();
       tampered[tampered.length - 1] ^= 1;
       await expect(decryptFrame(
-        storeWithKey(), publicKey, signatureType,
-        { remaining: 0 }, tampered,
+        storeWithKey(),
+        publicKey,
+        { remaining: 0 },
+        tampered,
       )).rejects.toThrowError(
         expect.objectContaining({ code: "InvalidSignature" }),
       );
@@ -461,13 +482,23 @@ describe("ML-DSA frame signing and verification", () => {
       const signer = await makeMlDsaKeyPair(algorithmName);
       const other = await makeMlDsaKeyPair(algorithmName);
       const frame = await encryptFrame(
-        storeWithKey(), signer.privateSeed, signatureType as SigningAlgorithm,
-        7, 501n, 1, true, 0, 0, new Uint8Array([9, 8, 7]),
+        storeWithKey(),
+        signer.privateSeed,
+        signatureType as SigningAlgorithm,
+        7,
+        501n,
+        1,
+        true,
+        0,
+        0,
+        new Uint8Array([9, 8, 7]),
       );
 
       await expect(decryptFrame(
-        new InMemoryKeyStore(), other.publicKey, signatureType,
-        { remaining: 0 }, frame.serialize(),
+        new InMemoryKeyStore(),
+        other.publicKey,
+        { remaining: 0 },
+        frame.serialize(),
       )).rejects.toThrowError(
         expect.objectContaining({ code: "InvalidSignature" }),
       );
@@ -561,16 +592,20 @@ describe("Frame errors", () => {
     const encoded = hex(vector("encrypted_unsigned_binary").frame);
     encoded[encoded.length - 1] ^= 1;
     await expect(decryptFrame(
-      storeWithKey(), new Uint8Array(), SignatureType.ED25519,
-      { remaining: 0 }, encoded,
+      storeWithKey(),
+      new Uint8Array(),
+      { remaining: 0 },
+      encoded,
     )).rejects.toThrow();
   });
 
   it("rejects an unknown encryption key", async () => {
     const expected = vector("encrypted_unsigned_empty");
     await expect(decryptFrame(
-      new InMemoryKeyStore(), new Uint8Array(), SignatureType.ED25519,
-      { remaining: expected.initialLease }, hex(expected.frame),
+      new InMemoryKeyStore(),
+      new Uint8Array(),
+      { remaining: expected.initialLease },
+      hex(expected.frame),
     )).rejects.toThrowError(
       expect.objectContaining({ code: "InvalidKeyId" }),
     );
