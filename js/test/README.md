@@ -24,7 +24,7 @@ The tests cover:
 
 | File | Coverage |
 | --- | --- |
-| `crypto.test.ts` | SHA-256, ChaCha20-Poly1305, authentication failures, nonce usage |
+| `crypto.test.ts` | SHA-256, ChaCha20-Poly1305, AES-256-GCM, authentication failures, nonce usage |
 | `keys-padding.test.ts` | Key storage, key decoding, validation, and padding |
 | `streams.test.ts` | Async iterables, readable streams, transforms, collection, and errors |
 | `wire.test.ts` | Headers, frame vectors, encryption, Ed25519 and ML-DSA signatures, leases, and parsing errors |
