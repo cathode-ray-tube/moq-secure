@@ -4,7 +4,7 @@ This directory contains the Vitest test suite for `moq-secure`.
 
 The tests cover:
 
-- AEAD encryption and decryption
+- AEAD encryption and decryption, including ChaCha20-Poly1305 and AES-256-GCM
 - SHA-256 hashing
 - Deterministic nonce derivation
 - In-memory key storage
@@ -13,9 +13,10 @@ The tests cover:
 - Zero-padding helpers
 - Async iterable and `ReadableStream` conversions
 - Wire-header encoding and validation
-- Frame parsing and serialization
+- Frame parsing, serialization, and test vectors
 - Encrypted and cleartext frames
-- Ed25519 frame signatures
+- Ed25519 and ML-DSA frame signing and verification
+- Signature tampering and wrong-key rejection
 - Signature lease handling
 - Authentication, truncation, and key errors
 
@@ -26,7 +27,7 @@ The tests cover:
 | `crypto.test.ts` | SHA-256, ChaCha20-Poly1305, authentication failures, nonce usage |
 | `keys-padding.test.ts` | Key storage, key decoding, validation, and padding |
 | `streams.test.ts` | Async iterables, readable streams, transforms, collection, and errors |
-| `wire.test.ts` | Headers, frames, encryption, signatures, leases, and parsing errors |
+| `wire.test.ts` | Headers, frame vectors, encryption, Ed25519 and ML-DSA signatures, leases, and parsing errors |
 
 ## Running the tests
 
@@ -34,4 +35,3 @@ Run the complete test suite from the package root `/js`:
 
 ```bash
 npm test
-```
