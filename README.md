@@ -8,7 +8,7 @@
 [![Downloads](https://img.shields.io/crates/d/moq-secure.svg)](https://crates.io/crates/moq-secure)
 [![docs.rs](https://img.shields.io/docsrs/moq-secure)](https://docs.rs/moq-secure)
 [![npm](https://img.shields.io/npm/v/@cathode-ray-tube/moq-secure)](https://www.npmjs.com/package/@cathode-ray-tube/moq-secure)
-[![Downloads](https://img.shields.io/npm/d/@cathode-ray-tube/moq-secure.svg)](https://www.npmjs.com/package/@cathode-ray-tube/moq-secure)
+[![moq-secure downloads](https://img.shields.io/npm/d/@cathode-ray-tube%2Fmoq-secure.svg)](https://www.npmjs.com/package/@cathode-ray-tube/moq-secure)
 
 # MoQ-Secure Encryption & Signing
 
