@@ -51,7 +51,7 @@ The Rust example below is for **manual, library-level use**. It demonstrates a f
 
 ## Standalone Rust example
 
-This example creates a standalone Rust project that uses ML-DSA-65 to sign a frame and ChaCha20-Poly1305 to encrypt it. It then serializes the frame, decrypts and verifies it, and prints the original payload.
+This example creates a standalone Rust project that uses `ML-DSA-65` to sign a frame and `ChaCha20-Poly1305` to encrypt it. It then serializes the frame, decrypts and verifies it, and prints the original payload.
 
 ### 1. Create a project
 
